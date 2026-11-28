@@ -138,7 +138,7 @@
 .person-detail .table-subtext{display:inline;margin:0;overflow-wrap:anywhere}
 .person-detail .pill{margin:0}
 
-.live-table tbody tr{transition:background .12s ease}
+.live-table tbody tr{transition:background var(--dur-press) var(--ease-out)}
 .students-card .live-table tbody tr:hover{background:var(--bg-raised)}
 .students-card .live-table td{padding:var(--space-2) var(--space-3);vertical-align:middle;border-color:var(--border)}
 .students-card .live-table td .pill{margin-top:0}
@@ -200,6 +200,9 @@
 .shell:has(.join-card){height:100vh;height:100dvh;min-height:0;overflow:hidden}
 .main:has(.join-card){height:calc(100dvh - 56px);margin:0 auto}
 @media (max-width:760px){.main:has(.join-card){height:calc(100dvh - 52px)}}
+/* "Loading..." while a screen arrives sits at the top of the content column on every page - including the
+   moment after signing in, when the hidden sign-in card still makes .main a centred grid. */
+.main>.empty.card{align-self:start;justify-self:stretch;width:100%}
 
 /* Time limit choice (create / edit test). */
 /* A toggle's buttons all one width - the widest label's - so the highlight never changes size as it moves. */
@@ -210,24 +213,31 @@
 /* ---------------------------------------------------- test form controls
    Clickable cards, steppers and switches (components/FormControls.jsx),
    shared by Create a test, Edit test setup and Edit running test. */
-.form-group-title{margin-top:var(--space-2-5);padding-top:var(--space-4);border-top:1px solid var(--border)}
-.form-grid>.form-group-title:first-of-type{margin-top:0}
-.form-group-title h2{margin:0;color:var(--text);font-size:var(--text-md);letter-spacing:-.02em}
-.form-group-title p{margin:var(--space-0-5) 0 0;color:var(--text-muted);font-size:var(--text-sm)}
 
 .choice-field .field-label{margin-bottom:var(--space-2)}
 
 .stepper-field .field-label{margin-bottom:var(--space-2)}
-.stepper{display:inline-flex;align-items:stretch;height:46px;border:1.5px solid var(--border);border-radius:var(--radius-md);background:var(--bg-card);overflow:hidden}
-.stepper:focus-within{border-color:var(--primary);box-shadow:0 0 0 3px rgb(var(--primary-rgb) / .25)}
-.stepper button{width:44px;border:0;background:var(--bg-raised);color:var(--text);font:inherit;font-size:var(--text-lg);font-weight:700;cursor:pointer}
-.stepper button:hover:not(:disabled){background:var(--primary-fill);color:var(--text)}
-.stepper button:disabled{color:var(--text-muted);cursor:not-allowed}
-.stepper input{width:64px;border:0;border-inline:1px solid var(--border);text-align:center;font:inherit;font-size:var(--text-md);font-weight:700;color:var(--text);-moz-appearance:textfield;appearance:textfield}
+/* A pill with a thin outline: (-)  4 of 8  (+). The number and its unit stay together, centred between two round
+   buttons, and the number's box is as wide as its digits (FormControls sets it). The buttons are soft filled
+   circles - grey on hover, darker while pressed, just the sign when they cannot be used. The number shows it can
+   be typed in when pointed at; while it is typed in, the outline turns blue. Never wider than 240px, even where
+   it fills a column (a phone), so the buttons stay near the number. */
+.stepper{display:inline-flex;align-items:center;gap:var(--space-1-5);max-width:240px;padding:var(--space-1);border:1px solid var(--border);border-radius:var(--radius-pill);background:transparent;transition:border-color var(--dur-hover) var(--ease-out)}
+.stepper:hover:not(.is-disabled){border-color:var(--border-strong)}
+.stepper:has(input:focus){border-color:var(--primary)}
+.stepper button{display:grid;flex:none;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text);cursor:pointer;transition:background-color var(--dur-hover) var(--ease-out),color var(--dur-hover) var(--ease-out)}
+.stepper button:hover:not(:disabled){background:var(--secondary-fill)}
+.stepper button:active:not(:disabled){background:var(--secondary-fill-hover)}
+.stepper button:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.stepper button:disabled{background:transparent;color:var(--text-muted);cursor:not-allowed}
+.stepper-value{display:flex;flex:1;align-items:baseline;justify-content:center;gap:var(--space-0-5);min-width:0}
+.stepper input{flex:none;min-width:0;height:30px;padding:0 var(--space-1-5);border:0;border-radius:var(--radius-sm);background:transparent;text-align:center;font:inherit;font-size:var(--text-md);font-weight:700;color:var(--text);font-variant-numeric:tabular-nums;-moz-appearance:textfield;appearance:textfield;transition:background-color var(--dur-hover) var(--ease-out)}
 .stepper input::-webkit-outer-spin-button,.stepper input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
-.stepper input:focus{outline:none}
-.stepper-unit{display:flex;align-items:center;padding:0 var(--space-3) 0 var(--space-0-5);color:var(--text-muted);font-size:var(--text-sm);font-weight:700;border-right:1px solid var(--border)}
-.stepper.is-disabled{opacity:.5}
+.stepper input:hover:not(:disabled){background:var(--bg-input)}
+.stepper input:focus{outline:none;background:var(--bg-input)}
+.stepper-unit{color:var(--text-muted);font-size:var(--text-sm);font-weight:600;white-space:nowrap}
+.stepper.is-disabled{opacity:.55}
+@media (prefers-reduced-motion:reduce){.stepper,.stepper button,.stepper input{transition:none}}
 .stepper-presets{margin-top:var(--space-2)}
 .stepper-presets button{min-height:32px;padding:var(--space-1) var(--space-3);font-size:var(--text-xs)}
 .quick-picks button.is-on{border-color:var(--primary-fill);background:var(--primary-fill);color:var(--text)}
@@ -237,15 +247,13 @@
 .pool-type{display:grid;gap:var(--space-2);padding:var(--space-3);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-card)}
 
 .pool-type .stepper-field .field-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
-.pool-type .stepper{height:40px;width:100%}
-.pool-type .stepper button{width:40px}
-.pool-type .stepper input{flex:1;width:auto;min-width:0}
+.pool-type .stepper{width:100%}
 .pool-type small{color:var(--text-muted);font-size:var(--text-xs)}
 
-.switch-row{position:relative;align-items:center;transition:border-color .15s ease,background .15s ease}
+.switch-row{position:relative;align-items:center;transition:border-color var(--dur-hover) var(--ease-out),background var(--dur-hover) var(--ease-out)}
 .switch-row input{position:absolute;opacity:0;width:1px;height:1px}
-.switch-row .switch{position:relative;flex:0 0 42px;width:42px;height:24px;border-radius:var(--radius-pill);background:var(--bg-input);transition:background .15s ease}
-.switch-row .switch::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:var(--radius-pill);background:var(--bg-card);box-shadow:0 1px 3px rgb(var(--black-rgb) / .2);transition:transform .15s ease}
+.switch-row .switch{position:relative;flex:0 0 42px;width:42px;height:24px;border-radius:var(--radius-pill);background:var(--bg-input);transition:background var(--dur-hover) var(--ease-out)}
+.switch-row .switch::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:var(--radius-pill);background:var(--bg-card);box-shadow:0 1px 3px rgb(var(--black-rgb) / .2);transition:transform var(--dur-hover) var(--ease-out)}
 .switch-row.is-on{border-color:var(--primary);background:rgb(var(--primary-rgb) / .12)}
 .switch-row.is-on .switch{background:var(--primary)}
 .switch-row.is-on .switch::after{transform:translateX(18px);background:var(--primary)}
@@ -256,9 +264,7 @@
 
   .pool-picker{grid-template-columns:1fr}
   .stepper{width:100%}
-  .stepper input{flex:1}
 }
-.pool-picker .stepper input{height:auto;padding:0;border-radius:0;border-top:0;border-bottom:0}
 /* A 1fr grid column grows to its widest child (a date input, a stepper) and pushed
    the form past the card on phones; let every column and field shrink instead. */
 .form-grid>*{min-width:0}
@@ -454,7 +460,7 @@
 .q-prompt{margin:0;font-size:var(--text-md);font-weight:500;line-height:1.55;letter-spacing:0;color:var(--ink);white-space:pre-wrap}
 .q-hint{margin:var(--space-2) 0 var(--space-4);font-size:var(--text-xs);color:var(--faint)}
 .q-options{display:grid;gap:var(--space-2-5)}
-.q-option{display:flex;align-items:center;gap:var(--space-3);width:100%;min-height:50px;padding:var(--space-2-5) var(--space-3-5);border:1px solid var(--rule);border-radius:var(--radius-md);background:var(--bg-card);color:var(--ink);font:inherit;font-size:var(--text-md);line-height:1.4;text-align:left;cursor:pointer;transition:background .15s,border-color .15s,color .15s;touch-action:manipulation}
+.q-option{display:flex;align-items:center;gap:var(--space-3);width:100%;min-height:50px;padding:var(--space-2-5) var(--space-3-5);border:1px solid var(--rule);border-radius:var(--radius-md);background:var(--bg-card);color:var(--ink);font:inherit;font-size:var(--text-md);line-height:1.4;text-align:left;cursor:pointer;transition:background var(--dur-hover),border-color var(--dur-hover),color var(--dur-hover);touch-action:manipulation}
 .q-option:hover:not(:disabled){border-color:var(--primary)}
 .q-letter{flex:0 0 28px;height:28px;display:grid;place-items:center;border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text-muted);font-size:var(--text-sm);font-weight:700}
 .q-options.is-multi .q-letter{border-radius:var(--radius-sm)}
@@ -719,9 +725,6 @@ html:has(.exam-screen.is-list),body:has(.exam-screen.is-list){overflow:auto;heig
 .signed-out-card .notice{margin:0 0 var(--space-2)}
 
 @keyframes schedule-open{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
-.datetime-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
-.datetime-row .text-input{flex:1 1 220px;width:auto}
-.schedule-summary{margin:0}
 .schedule-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2-5) var(--space-4);margin:0 0 var(--space-4);padding:var(--space-3-5) var(--space-4);border-radius:var(--radius-md);background:var(--bg-raised);color:var(--text)}
 .schedule-banner strong{display:block;font-size:var(--text-md);font-variant-numeric:tabular-nums}
 .schedule-banner .banner-text>span{display:block;margin-top:var(--space-0-5);color:var(--text-muted);font-size:var(--text-sm)}
@@ -758,25 +761,92 @@ html:has(.exam-screen.is-list),body:has(.exam-screen.is-list){overflow:auto;heig
    Choices are segmented controls, presets sit beside their stepper, and
    switches are a plain list:the form reads top to bottom without boxes
    inside boxes. */
-.schedule-fields{display:grid;gap:var(--space-4)}
-.schedule-row{display:grid;gap:var(--space-2);justify-items:start}
-.schedule-row>*{max-width:100%}
-.datetime-field{width:100%}
-.datetime-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
-.datetime-row .text-input{flex:0 1 240px;width:auto;height:40px}
-.datetime-row .quick-picks button,.stepper-presets button{min-height:34px;padding:var(--space-1-5) var(--space-3);font-size:var(--text-xs)}
+/* Schedule: Start over End. Each part's options are cards sharing the full width equally - the chosen one tinted
+   blue and ticked - and its own settings (a date and time, or a length) open in a box under them. */
+.schedule-parts{display:grid;gap:var(--space-6);container:schedule / inline-size}
+.schedule-block{display:grid;gap:var(--space-2-5);min-width:0}
+.schedule-part{display:grid;gap:var(--space-2-5);min-width:0}
+.schedule-part-title{margin:0;color:var(--text);font-size:var(--text-md);font-weight:700}
+.schedule-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2-5)}
+.schedule-options.is-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.schedule-option{position:relative;display:flex;align-items:flex-start;gap:var(--space-3);min-width:0;min-height:68px;padding:var(--space-3) var(--space-4);border:1px solid var(--border);border-radius:var(--radius-md);background:transparent;color:var(--text-soft);font:inherit;text-align:left;cursor:pointer;transition:border-color var(--dur-hover) var(--ease-out),background-color var(--dur-hover) var(--ease-out),box-shadow var(--dur-hover) var(--ease-out)}
+.schedule-option-icon{display:grid;flex:none;place-items:center;width:34px;height:34px;border-radius:var(--radius-sm);background:var(--bg-raised);color:var(--text-muted);transition:background-color var(--dur-hover) var(--ease-out),color var(--dur-hover) var(--ease-out)}
+.schedule-option-text{display:grid;flex:1;gap:var(--space-0-5);min-width:0}
+.schedule-option-text strong{font-size:var(--text-base);font-weight:600}
+.schedule-option-text small{color:var(--text-muted);font-size:var(--text-xs);line-height:1.35}
+.schedule-option:hover{border-color:var(--grip);background:var(--bg-hover);color:var(--text)}
+.schedule-option:hover .schedule-option-icon{background:var(--bg-input);color:var(--text-soft)}
+.schedule-option:active{background:var(--bg-raised)}
+.schedule-option:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+/* Chosen: the settings box's surface, brighter words, one thin blue line and a blue icon - lighter and brighter, not only bluer. */
+.schedule-option.is-on{border-color:var(--primary);background:var(--bg-raised);color:var(--text);box-shadow:var(--shadow-sm)}
+.schedule-option.is-on:hover{border-color:var(--primary-text);background:var(--bg-raised)}
+.schedule-option.is-on .schedule-option-icon{background:var(--bg-input);color:var(--primary-text)}
+.schedule-option.is-on strong{font-weight:700}
+.schedule-option.is-on small{color:var(--text-soft)}
+/* The chosen option's own settings, full width under the cards. */
+.schedule-extra{display:grid;gap:var(--space-3);padding:var(--space-3-5) var(--space-4);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-raised);animation:schedule-open var(--dur-hover) var(--ease-out)}
+.schedule-extra .switch-list .switch-row{padding-bottom:0;border-bottom:0}
+.schedule-note{margin:0;color:var(--text-muted);font-size:var(--text-sm);line-height:1.45}
+.schedule-note.is-short{color:var(--warn);font-weight:700}
+.schedule-note.is-problem{color:var(--bad);font-weight:700}
+/* A date and a time, then their quick picks, on one line where they fit. */
+.datetime-field{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3)}
+.datetime-input{width:250px;height:40px;color-scheme:dark;font-variant-numeric:tabular-nums}
+.datetime-field>.help{flex-basis:100%;margin:0}
+/* Now: a quiet chip. Add time: one pill - the number, min | h, Add. */
+.datetime-now,.time-adder-add{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-1);height:34px;padding:0 var(--space-3-5);border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--bg-card);color:var(--text);font:inherit;font-size:var(--text-xs);font-weight:700;cursor:pointer;transition:border-color var(--dur-hover) var(--ease-out),background-color var(--dur-hover) var(--ease-out)}
+.datetime-now:hover,.time-adder-add:hover:not(:disabled){border-color:var(--grip);background:var(--bg-input)}
+.datetime-now:active,.time-adder-add:active:not(:disabled){background:var(--bg-hover)}
+.datetime-now:focus-visible,.time-adder-add:focus-visible,.time-adder-unit button:focus-visible,.time-adder-amount:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.time-adder-add:disabled{opacity:.5;cursor:not-allowed}
+.time-adder{display:inline-flex;align-items:center;gap:var(--space-1);padding:var(--space-1);border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--bg-card)}
+.time-adder-amount{width:52px;height:30px;padding:0;border:1px solid transparent;border-radius:var(--radius-pill);background:var(--bg-input);color:var(--text);font:inherit;font-size:var(--text-sm);font-weight:700;text-align:center;-moz-appearance:textfield;appearance:textfield}
+.time-adder-amount::-webkit-outer-spin-button,.time-adder-amount::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.time-adder-amount:hover{border-color:var(--grip)}
+.time-adder-unit{display:inline-flex;padding:var(--space-0-5);border-radius:var(--radius-pill);background:var(--bg-input)}
+.time-adder-unit button{min-width:36px;height:26px;padding:0 var(--space-2);border:0;border-radius:var(--radius-pill);background:transparent;color:var(--text-soft);font:inherit;font-size:var(--text-xs);font-weight:700;cursor:pointer;transition:background-color var(--dur-hover) var(--ease-out),color var(--dur-hover) var(--ease-out)}
+.time-adder-unit button:hover{color:var(--text)}
+.time-adder-unit button.is-on{background:var(--secondary-fill-hover);color:var(--text);box-shadow:var(--shadow-sm)}
+.time-adder .time-adder-add{height:30px;border-color:transparent;background:var(--secondary-fill)}
+.time-adder .time-adder-add:hover:not(:disabled){border-color:transparent;background:var(--secondary-fill-hover)}
+.stepper-presets button,.schedule-lengths button{min-height:34px;padding:var(--space-1-5) var(--space-3);font-size:var(--text-xs)}
+/* Length: the usual lengths as chips - the chosen one outlined in blue, not a solid block - beside the stepper. */
+.schedule-length-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2-5) var(--space-3)}
+.schedule-lengths{gap:var(--space-1-5)}
+.schedule-lengths button:not(:first-child){min-width:48px}
+.schedule-length-row .stepper-field{flex-wrap:nowrap}
+/* The page's [data-area] chip rules (theme.css) would win otherwise. */
+[data-area] .schedule-extra .quick-picks button{border:1px solid var(--border);background:var(--bg-card);color:var(--text)}
+[data-area] .schedule-extra .quick-picks button:hover:not(:disabled){border-color:var(--grip);background:var(--bg-input)}
+[data-area] .schedule-extra .quick-picks button:active:not(:disabled){background:var(--bg-hover)}
+[data-area] .schedule-extra .quick-picks button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+[data-area] .schedule-extra .quick-picks.schedule-lengths button.is-on,
+[data-area] .schedule-extra .quick-picks.schedule-lengths button.is-on:hover:not(:disabled){border-color:transparent;background:var(--secondary-fill-hover);color:var(--text)}
+/* Too narrow for three cards side by side (a tablet's panel, a phone): End's go one a row, short. Narrower
+   still, Start's two put the icon above the words. Measured on the section, not the screen. */
+@container schedule (max-width:620px){
+  .schedule-options.is-3{grid-template-columns:minmax(0,1fr)}
+  .schedule-options.is-3 .schedule-option{min-height:0;align-items:center}
+}
+@container schedule (max-width:440px){
+  .schedule-option{gap:var(--space-2-5);padding:var(--space-3)}
+  .schedule-options.is-2 .schedule-option{flex-direction:column;gap:var(--space-2)}
+}
+/* A phone: the date and time take the full width, the lengths share it. */
+@media (max-width:560px){
+  .schedule-extra{padding:var(--space-3)}
+  .datetime-input{flex:1 1 100%;width:auto}
+  .schedule-lengths{display:grid;grid-template-columns:auto repeat(4,minmax(0,1fr));width:100%}
+}
+@media (prefers-reduced-motion:reduce){.schedule-extra{animation:none}.schedule-option,.schedule-option-icon,.datetime-now,.time-adder-add,.time-adder-unit button{transition:none}}
 .help.is-warning{margin-top:var(--space-1);color:var(--bad)}
-.schedule-summary{margin:0;color:var(--text-soft);font-size:var(--text-sm);line-height:1.45}
-.schedule-summary.is-problem{color:var(--bad);font-weight:700}
 .stepper-field{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
 .stepper-field>.field-label,.stepper-field>.help{flex:0 0 100%;margin:0}
 .stepper-field .stepper-presets{margin-top:0}
-.stepper{height:40px}
-.stepper button{width:38px}
 .switch-row{padding:var(--space-2-5) var(--space-0-5);border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent}
 .switch-row.is-on{background:transparent}
 .switch-row small{margin-top:var(--space-0-5)}
-.form-group-title{margin-top:var(--space-0-5);padding-top:var(--space-3-5)}
 .strict-fields{display:grid;gap:var(--space-2-5)}
 
 .creator-head-row{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap;margin-bottom:var(--space-3-5)}
@@ -787,7 +857,6 @@ html:has(.exam-screen.is-list),body:has(.exam-screen.is-list){overflow:auto;heig
 .join-card>p.start-countdown{color:var(--text)}
 @media (max-width:680px){
   .choice-segments{width:100%}
-  .datetime-row .text-input{flex:1 1 100%}
   .creator-head-row .json-import-actions{width:auto}
   .creator-head-row .json-import-actions .button{width:auto}
 }
@@ -812,7 +881,6 @@ html:has(.exam-screen.is-list),body:has(.exam-screen.is-list){overflow:auto;heig
 .strict-dots .q-dot{display:inline-grid;place-items:center}
 .question-clock.is-free span{opacity:.8}
 
-.draw-summary{margin-top:var(--space-1-5)}
 
 /* In-page confirmation during a test (never the browser's own dialog). */
 .confirm-gate .away-gate-card{text-align:left}
@@ -920,7 +988,7 @@ html:has(.exam-screen.is-list),body:has(.exam-screen.is-list){overflow:auto;heig
 .exam-timer-label{font-size:var(--text-xs);font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted)}
 .exam-timer-value{font-size:var(--text-xl);font-weight:700;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
 .exam-timer-bar{height:6px;overflow:hidden;border-radius:var(--radius-pill);background:var(--bg-raised)}
-.exam-timer-bar span{display:block;height:100%;border-radius:inherit;background:var(--primary);transition:width .25s linear,background-color .6s ease}
+.exam-timer-bar span{display:block;height:100%;border-radius:inherit;background:var(--primary);transition:width .25s linear,background-color .6s var(--ease-out)}
 .exam-timer-card.is-low .exam-timer-value{color:var(--warn)}
 .exam-timer-card.is-low .exam-timer-bar span{background:var(--warn)}
 .exam-timer-card.is-critical{background:rgb(var(--bad-rgb) / .14);box-shadow:0 0 0 2px rgb(var(--bad-rgb) / .45) inset}

@@ -64,8 +64,8 @@ export function QuestionFlowFields({ values, onChange, idPrefix, estimatedSecond
     return onChange({ timeEach: 'same', typeSeconds: { mcq: one, msq: one, short: one } });
   };
 
-  // One short line under each switch, so a newcomer sees what it does without opening anything.
-  const previousHint = timer
+  // What each switch does - and, when it cannot change, why - is behind its (i).
+  const previousAbout = timer
     ? (keptPrevious
       ? 'Students can go back to questions that still have time. It stays on: they may already have used it.'
       : 'Not with a timer on each question: a question closes once it is left, so students only go forward. Next decides whether they may move on early.')
@@ -78,28 +78,29 @@ export function QuestionFlowFields({ values, onChange, idPrefix, estimatedSecond
         : 'Students can go back to earlier questions. Off: one way only.';
   return (
     <div className="form-wide flow-fields">
+      {/* No label: it opens the Moving through the paper section, whose (i) says what each way does. */}
       <ChoiceCards
-        label="How questions are shown"
+        ariaLabel="How questions are shown"
+        info={false}
         idPrefix={`${idPrefix}-layout`}
         value={oneAtATime ? 'one' : 'all'}
         onChange={setLayout}
         options={LAYOUT_OPTIONS}
         // A paper held one question at a time cannot become one page once papers are out.
         disabled={started && strict}
-        hint
       />
       {oneAtATime && (
         <div className="dependent-fields strict-fields">
           <div className="switch-list">
-            <SwitchRow checked={previous} onChange={setPrevious} title="Previous" hint={previousHint}
+            <SwitchRow checked={previous} onChange={setPrevious} title="Previous" description={previousAbout}
               disabled={timer || (started && (!strict || values.strictPrevious === true))}/>
             <SwitchRow checked={timer ? values.strictNext !== false : true} onChange={(on) => onChange({ strictNext: on })} title="Next"
               disabled={!timer}
-              hint={timer
+              description={timer
                 ? 'Students can move on before a question\'s time is up. Off: each question stays for its full time. Can change while the test runs.'
                 : 'Without a timer, students always have Next.'}/>
             <SwitchRow checked={timer} onChange={setTimer} title="Timer on each question" disabled={started}
-              hint={started
+              description={started
                 ? 'Fixed once the test has started.'
                 : 'Each question gets its own time, counted only while it is on screen. When it runs out, the next question opens by itself. No going back with a timer.'}/>
           </div>
@@ -112,7 +113,8 @@ export function QuestionFlowFields({ values, onChange, idPrefix, estimatedSecond
             </p>
           ) : (
             <div className="dependent-fields flow-times">
-              <ChoiceCards label="Time for each question" idPrefix={`${idPrefix}-time-each`} value={same ? 'same' : 'type'} onChange={setTimeEach} options={TIME_EACH} hint/>
+              <ChoiceCards label="Time for each question" idPrefix={`${idPrefix}-time-each`} value={same ? 'same' : 'type'} onChange={setTimeEach} options={TIME_EACH}
+                more={`${timesNote(timers, estimatedSeconds, values.strictNext)} 0 = no timer.`}/>
               {same ? (
                 <div className="compact-numbers">
                   <TimeStepper id={`${idPrefix}-time-all`} label="Every question" seconds={typeSeconds.mcq ?? ''}
@@ -126,7 +128,6 @@ export function QuestionFlowFields({ values, onChange, idPrefix, estimatedSecond
                   ))}
                 </div>
               )}
-              <p className="help">{timesNote(timers, estimatedSeconds, values.strictNext)} 0 = no timer.</p>
             </div>
           ))}
         </div>

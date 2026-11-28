@@ -35,6 +35,7 @@ export function EndTimeField({ opensAt, endsAt, onChange, idPrefix, savedEndsAt 
       <label className="field-label" htmlFor={`${idPrefix}-ends`}>Test end time</label>
       <input
         id={`${idPrefix}-ends`}
+        name={`${idPrefix}-ends`}
         className="text-input"
         type="datetime-local"
         required

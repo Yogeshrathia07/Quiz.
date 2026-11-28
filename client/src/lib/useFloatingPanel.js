@@ -32,7 +32,10 @@ function naturalHeight(list) {
  * the panel `style`: hidden on the first frame while it is measured, so it
  * never flashes in the wrong spot. A backdrop drawn behind the panel is
  * marked `data-panel-backdrop` and closes it with its own click, so the tap
- * that closes a panel never lands on what was underneath.
+ * that closes a panel never lands on what was underneath. A menu opened from
+ * inside the panel (ChoiceMenu) is marked `data-panel-child`: a click in it is
+ * not outside this panel, and the Escape it handles (preventDefault) closes
+ * only it.
  */
 export function useFloatingPanel(open, setOpen, align = 'right', { dialog = false } = {}) {
   const holder = useRef(null);
@@ -73,9 +76,9 @@ export function useFloatingPanel(open, setOpen, align = 'right', { dialog = fals
   useEffect(() => {
     if (!open) return undefined;
     const inside = (target) => holder.current?.contains(target) || panel.current?.contains(target)
-      || Boolean(target?.closest?.('[data-panel-backdrop]'));
+      || Boolean(target?.closest?.('[data-panel-backdrop], [data-panel-child]'));
     const onPointerDown = (event) => { if (!inside(event.target)) setOpen(false); };
-    const onKeyDown = (event) => { if (event.key === 'Escape') setOpen(false); };
+    const onKeyDown = (event) => { if (event.key === 'Escape' && !event.defaultPrevented) setOpen(false); };
     // Scrolling the panel's own list is not the page moving.
     const onScroll = (event) => { if (!panel.current?.contains(event.target)) place(false); };
     const onResize = () => place(true);

@@ -29,7 +29,10 @@ export const screens = {
   facultyHome: noted(() => import('./admin/FacultyHome.jsx')),
   users: noted(() => import('./admin/UsersScreen.jsx')),
   attendanceList: noted(() => import('./attendance/AttendanceListScreen.jsx')),
-  attendanceSession: noted(() => import('./attendance/AttendanceSessionScreen.jsx'))
+  attendanceSession: noted(() => import('./attendance/AttendanceSessionScreen.jsx')),
+  classrooms: noted(() => import('./classroom/ClassroomsScreen.jsx')),
+  classroom: noted(() => import('./classroom/ClassroomScreen.jsx')),
+  classroomJoin: noted(() => import('./classroom/JoinClassroomScreen.jsx'))
 };
 
 const RELOADED = 'portal-reloaded-for-update';

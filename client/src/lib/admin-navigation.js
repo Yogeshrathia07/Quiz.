@@ -16,6 +16,7 @@ export function primaryLinkOf(route = {}, isAdmin = false) {
   const current = route || {};
   // A test or register is a shared student-facing link, not an admin workspace.
   if (current.test || current.attend) return null;
+  if (current.page === 'classrooms' || current.classroom || current.join) return 'classrooms';
   if (current.admin === 'attendance') return 'attendance';
   if (current.admin === 'users') return 'users';
   if (current.page === 'results' || current.result) return isAdmin ? 'results' : 'home';

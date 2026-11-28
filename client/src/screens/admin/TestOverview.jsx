@@ -92,6 +92,13 @@ const stepButton = (label, icon, onClick, disabled = false) => {
   );
 };
 
+/** "2 requests waiting for you · the first for 6 min": a request left unanswered while the class writes is a student who cannot begin. */
+function pendingText(counts) {
+  const waitedSeconds = counts.oldestPendingAt ? (Date.now() - Date.parse(counts.oldestPendingAt)) / 1000 : 0;
+  const longest = waitedSeconds >= 60 ? ` · ${counts.pending === 1 ? 'for' : 'the first for'} ${durationLabel(Math.floor(waitedSeconds / 60) * 60)}` : '';
+  return `${plural(counts.pending, 'request')} waiting for you${longest}`;
+}
+
 /** While the test runs, what needs you now; once it is over, what to do next, in order. */
 function StepsPanel({ test, counts, people, isBusy, hasShort, onOpenList, onOpenMarking, onRelease, onExport, onOpenEmail }) {
   if (!test.isClosed) {
@@ -99,7 +106,9 @@ function StepsPanel({ test, counts, people, isBusy, hasShort, onOpenList, onOpen
       people?.locked > 0 && { key: 'locked', text: `${plural(people.locked, 'student')} locked`, action: stepButton('Open', Lock, () => onOpenList('students', ['paper:locked'])) },
       people?.paused > 0 && { key: 'paused', text: `${plural(people.paused, 'student')} paused by you`, action: stepButton('Open', Clock, () => onOpenList('students', ['paper:paused'])) },
       people?.away > 0 && { key: 'away', text: `${plural(people.away, 'student')} away from the page right now`, action: null },
-      counts.pending > 0 && { key: 'pending', text: `${plural(counts.pending, 'request')} waiting for you`, action: stepButton('Review', UserCheck, () => onOpenList('students', ['pending'])) }
+      counts.pending > 0 && { key: 'pending', text: pendingText(counts), action: stepButton('Review', UserCheck, () => onOpenList('students', ['pending'])) },
+      // Let in, with the test under way, and still no paper: worth a look before Close.
+      counts.notBegun > 0 && { key: 'not-begun', text: `${plural(counts.notBegun, 'student')} let in but not begun`, action: stepButton('Open', Circle, () => onOpenList('students', ['approved', 'paper:not_started'])) }
     ].filter(Boolean);
     return (
       <Panel title="Right now">

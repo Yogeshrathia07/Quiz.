@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { CalendarClock, ChevronRight, House, ListChecks, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { HoverText } from '../../components/useHoverHint.jsx';
 
 /**
  * The settings sections also supply the overview's summary tiles. Overview
@@ -41,8 +42,9 @@ export function CreatorToggles({ open, onToggle }) {
   return (
     <nav className="creator-toggles" ref={track} aria-label="Parts of the test">
       {CREATOR_SECTIONS.map((part) => (
+        // Named by the label it shows (the long one, or on a phone the short one - the other is display:none), so what is read out is what is seen.
         <button key={part.id} type="button" id={`${part.id}-toggle`} className={`creator-toggle${open === part.id ? ' is-open' : ''}`}
-          aria-label={part.title} title={part.title} aria-expanded={open === part.id} aria-controls={`${part.id}-body`} onClick={() => onToggle(part.id)}>
+          title={part.title} aria-expanded={open === part.id} aria-controls={`${part.id}-body`} onClick={() => onToggle(part.id)}>
           <part.icon className="creator-toggle-icon" size={16} aria-hidden="true"/>
           <span className="creator-toggle-long">{part.title}</span>
           <span className="creator-toggle-short">{part.short}</span>
@@ -84,16 +86,17 @@ export function CreatorGlance({ summaries, onOpen }) {
  * One section's settings. Closed, they stay in the page,
  * so nothing set is lost and the form still checks them on Create
  * (CreatorScreen opens the part that needs finishing): `data-panel` names it.
+ * Just its name at the top - Overview sums every part up - and `info`, how it
+ * works, shown when the name is pointed at or tapped.
  */
-export function CreatorPanel({ id, summary, open, children }) {
+export function CreatorPanel({ id, info = null, open, children }) {
   const part = CREATOR_SECTIONS.find((item) => item.id === id);
   return (
     <section id={`${id}-body`} className="card creator-panel-body" aria-labelledby={`${id}-title`} hidden={!open} data-panel={id}>
       <header className="creator-panel-top">
         <PartIcon part={part}/>
         <div className="creator-panel-text">
-          <h2 id={`${id}-title`}>{part.title}</h2>
-          <p>{summary}</p>
+          <h2 id={`${id}-title`}><HoverText info={info}>{part.title}</HoverText></h2>
         </div>
       </header>
       {children}
@@ -101,12 +104,11 @@ export function CreatorPanel({ id, summary, open, children }) {
   );
 }
 
-/** A group inside a part: its name and one line on what it is for. */
-export function CreatorSection({ title, hint }) {
+/** A group inside a part: its name, which shows what the group is for when pointed at or tapped. */
+export function CreatorSection({ title, info = null }) {
   return (
     <div className="form-wide creator-section">
-      <h3>{title}</h3>
-      {hint && <p>{hint}</p>}
+      <h3><HoverText info={info}>{title}</HoverText></h3>
     </div>
   );
 }

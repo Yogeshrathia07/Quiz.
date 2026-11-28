@@ -16,7 +16,8 @@ const START_TRIES = 5;
 const wait = (ms) => new Promise((resolve) => { window.setTimeout(resolve, ms); });
 
 /** The venue step's own words, while waiting for Start and above Begin. */
-export const venueIntro = (test) => `Your location confirms you are within ${test.locationRadiusMeters} m of the test venue.`;
+/** Before Begin: what the location is for, and that every check is kept for the teacher (domain/location-log.js). */
+export const venueIntro = (test) => `Your location confirms you are within ${test.locationRadiusMeters} m of the test venue. It is checked at Begin and during the test, and each check is kept for your teacher.`;
 
 /**
  * `location`: the venue check (components/LocationCheck), begun while the

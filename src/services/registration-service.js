@@ -7,9 +7,10 @@ import { iso, now } from '../lib/time.js';
 import { cleanText, isSapId, normalizeSapId } from '../domain/test-builder.js';
 import { publicTest, studentResponseData, timeTakenSeconds } from '../domain/presenters.js';
 import { integrityRecord } from '../domain/integrity.js';
+import { approvesOnArrival, waitingMark } from '../domain/admission.js';
 import {
   adminEmail, insertRegistrationUnless, registrationCookie, registrationFor, registrationsOf, requireTest, requireTestForStudent, seatTokenFrom,
-  submittedRegistrationFor, testsForEmail, updateRegistration, updateRegistrationFields
+  submittedRegistrationFor, testsForEmail, updateRegistration, updateRegistrationFields, updateRegistrationsWhere
 , GUEST_SEATS, STUDENT_SEATS
 } from '../data/test-repository.js';
 import {
@@ -19,6 +20,7 @@ import { finalizeAttempt, preparePaper, responsesAvailable, resultSummary } from
 import { classStats, standingIn } from './overview-service.js';
 import { paperMarks, paperScore } from '../domain/marks.js';
 import { startIfDue } from './test-lifecycle.js';
+import { classLetsIn } from './classroom-service.js';
 
 const isDuplicateKey = (error) => error?.code === 11000;
 
@@ -28,11 +30,17 @@ const isDuplicateKey = (error) => error?.code === 11000;
  */
 function studentRegistration(registration, name = registration.fullName) {
   const minutes = Number(config.pendingRequestMinutes);
-  const pendingUntil = registration.status === 'pending' && Number.isFinite(minutes) && minutes > 0 && registration.requestedAt
-    ? new Date(new Date(registration.requestedAt).getTime() + minutes * 60_000)
+  // Counted from when they asked, or from when they were last seen waiting:
+  // a student still on the page is not a stale request (scheduler.js).
+  const since = Math.max(...[registration.requestedAt, registration.waitingLastAt].filter(Boolean).map((value) => new Date(value).getTime()));
+  const pendingUntil = registration.status === 'pending' && Number.isFinite(minutes) && minutes > 0 && Number.isFinite(since)
+    ? new Date(since + minutes * 60_000)
     : null;
   return { name, status: registration.status, requestedAt: iso(registration.requestedAt), expiresAt: iso(pendingUntil) };
 }
+
+/** A seat's kind of account; seats from before `accountType` are told apart by their guest address. */
+const seatKind = (registration) => registration.accountType || (isGuestAccount(registration.collegeEmail) ? 'guest' : 'student');
 
 /** 'student', 'faculty' or 'guest' - who is sitting this test, as the dashboard shows it. */
 export function accountTypeOf(user) {
@@ -155,6 +163,20 @@ export async function getTest(req, code) {
   let test = await requireTestForStudent(req, code);
   if (await startIfDue(test)) test = await requireTestForStudent(req, code);
   const registration = registrationFor(req, test);
+  // Still pending although the test now lets their kind in by itself: a
+  // request that arrived as the switch was turned on, or read a moment-old
+  // copy of the test. Let in now, at their page's next check, rather than
+  // left waiting for nobody (domain/admission.js).
+  if (registration?.status === 'pending' && !test.isClosed && approvesOnArrival(test, seatKind(registration))) {
+    const decidedAt = now();
+    const letIn = await updateRegistrationsWhere(test.code, { id: registration.id, status: 'pending' }, { $set: { status: 'approved', decidedAt, autoApproved: true } });
+    if (letIn.modifiedCount) Object.assign(registration, { status: 'approved', decidedAt, autoApproved: true });
+  }
+  // Seen waiting on the page: noted at most once a minute (domain/admission.js).
+  const seen = waitingMark(test, registration);
+  if (seen) {
+    await updateRegistration(test.code, registration.id, seen).catch((error) => console.error('Noting a waiting student:', error.message));
+  }
   // Their paper is made now, while they wait, so that Begin has less to do.
   // Begin makes it itself if this could not - a question bank still being
   // written, say: the waiting page never fails over it.
@@ -224,16 +246,22 @@ export async function registerForTest(req, res, code, raw) {
   }
 
   const token = randomId();
+  const requestedAt = now();
+  // The test may let this kind of account in by itself (domain/admission.js),
+  // and a quiz given to a classroom lets the students in it in, unless the class says not to (domain/classroom.js).
+  const autoApproved = approvesOnArrival(test, accountType)
+    || (accountType === 'student' && Boolean(test.classCode) && await classLetsIn(test.classCode, collegeEmail));
   const registration = {
     id: randomId(18),
     fullName,
     collegeEmail,
     sapId,
     accountType,
-    status: 'pending',
+    status: autoApproved ? 'approved' : 'pending',
     accessTokenHash: hash(token),
-    requestedAt: now(),
-    decidedAt: null,
+    requestedAt,
+    decidedAt: autoApproved ? requestedAt : null,
+    ...(autoApproved ? { autoApproved: true } : {}),
     exitedAt: null,
     locationVerifiedAt: null,
     locationDistanceMeters: null,
@@ -247,7 +275,7 @@ export async function registerForTest(req, res, code, raw) {
   setSeatCookie(res, test.code, registration.id, token);
   return {
     test: publicTest(test),
-    registration: studentRegistration({ ...registration, status: 'pending' }, fullName),
+    registration: studentRegistration(registration, fullName),
     attemptId: null
   };
 }

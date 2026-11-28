@@ -95,6 +95,8 @@ export async function adminTests(req) {
       // Marks still to be given by hand count as zero until they are.
       averageScore: percents.length ? Math.round(percents.reduce((sum, value) => sum + value, 0) / percents.length) : null,
       runMinutes: runMinutes(test),
+      // The classroom it was given to, if any (services/classroom-service.js).
+      classCode: test.classCode || null,
       createdAt: iso(test.createdAt),
       updatedAt: iso(test.updatedAt || test.createdAt),
       startedAt: iso(test.startedAt),
@@ -155,7 +157,7 @@ export async function archiveTest(req, code, raw = {}) {
 const DASHBOARD_REGISTRATION_PROJECTION = {
   _id: 0,
   id: 1, fullName: 1, collegeEmail: 1, sapId: 1, accountType: 1, status: 1,
-  requestedAt: 1, decidedAt: 1, exitedAt: 1, deviceSwitches: 1,
+  requestedAt: 1, decidedAt: 1, exitedAt: 1, deviceSwitches: 1, autoApproved: 1, waitingFirstAt: 1, waitingLastAt: 1,
   locationVerifiedAt: 1, locationDistanceMeters: 1, locationOverride: 1, locationProblem: 1,
   device: 1, deviceLog: 1, deviceOverride: 1,
   'attempt.id': 1, 'attempt.status': 1, 'attempt.windowCheck': 1, 'attempt.device': 1,
@@ -220,6 +222,11 @@ function dashboardRegistration(test, registration, manualQuestionIds) {
     status: registration.status,
     requestedAt: iso(registration.requestedAt),
     decidedAt: iso(registration.decidedAt),
+    // Let in by the test's own switch rather than by the teacher (domain/admission.js).
+    autoApproved: Boolean(registration.autoApproved),
+    // First and last seen waiting on the test's page, before a paper.
+    waitingFirstAt: iso(registration.waitingFirstAt),
+    waitingLastAt: iso(registration.waitingLastAt),
     exitedAt: iso(registration.exitedAt),
     deviceSwitches: registration.deviceSwitches || 0,
     attemptId: attempt?.id || null,
@@ -531,8 +538,12 @@ function dashboardClassCountPipeline(code, manualQuestionIds, cohortMatch = null
           joinExpressionOr([isPresent('attempt.pausedAt'), { $gt: [{ $ifNull: [field('attempt.extraMs'), 0] }, 0] }])
         ]),
         handedInByClose: joinExpressionAnd([equals('attempt.status', 'submitted'), equals('attempt.submittedBy', 'admin')]),
-        writing: equals('attempt.status', 'in_progress')
+        writing: equals('attempt.status', 'in_progress'),
+        // Let in, but no paper begun.
+        notBegun: joinExpressionAnd([equals('status', 'approved'), joinExpressionOr([isMissing('attempt.status'), equals('attempt.status', '')])])
       }),
+      // How long the longest-waiting request has waited.
+      oldestPendingAt: { $min: { $cond: [equals('status', 'pending'), '$requestedAt', null] } },
       // Each student's own time: the latest Begin (with time given back) among
       // papers still being written - the last of them ends a duration later.
       lastOwnBase: { $max: { $cond: [equals('attempt.status', 'in_progress'), { $add: ['$attempt.startedAt', { $ifNull: ['$attempt.extraMs', 0] }] }, null] } }
@@ -583,7 +594,9 @@ function asDashboardCounts(result = {}, test = null) {
     submitted: Number(result.submitted) || 0,
     awaitingMarking: Number(result.awaitingMarking) || 0,
     owedTime: Number(result.owedTime) || 0,
-    handedInByClose: Number(result.handedInByClose) || 0
+    handedInByClose: Number(result.handedInByClose) || 0,
+    notBegun: Number(result.notBegun) || 0,
+    oldestPendingAt: iso(result.oldestPendingAt)
   };
 }
 
@@ -673,7 +686,14 @@ export async function adminExportData(req, code) {
     .flatMap((registration) => activityLog(test, registration).map((entry) => ({
       studentName: registration.fullName, email: registration.collegeEmail, sapId: registration.sapId, ...entry
     })));
-  return { ...dashboard, responses, integrityLog, activity, questionBank };
+  // Where every student was: each try at Begin and each reading on the paper, student by student.
+  const locations = test.locationRequired ? (test.registrations || [])
+    .slice()
+    .sort((a, b) => String(a.fullName).localeCompare(String(b.fullName)))
+    .flatMap((registration) => locationTrailOf(registration).map((reading) => ({
+      studentName: registration.fullName, email: registration.collegeEmail, sapId: registration.sapId, ...reading
+    }))) : [];
+  return { ...dashboard, responses, integrityLog, activity, locations, questionBank };
 }
 
 export function csvForAdmin(dashboard) {
@@ -760,12 +780,14 @@ function analysisOf(test, registration) {
         isLocked: Boolean(attempt.isLocked),
         lockReason: attempt.lockReason || null,
         limits: { exits: test.fullscreenExitLimit || 0, awaySeconds: test.fullscreenAbsenceLimitSeconds || 0 },
-        timeline: keptEvents(attempt.events).map((event) => ({ ...describeEvent(event), createdAt: iso(event.createdAt) })),
-        activity: activityLog(test, registration)
+        timeline: keptEvents(attempt.events).map((event) => ({ ...describeEvent(event), createdAt: iso(event.createdAt) }))
       }
       : null,
+    // Their whole timeline, with or without a paper: one refused at Begin still
+    // shows from where they tried (domain/location-log.js).
+    activity: activityLog(test, registration),
     location: attempt?.locationChecks || null,
-    locationTrail: locationTrailOf(attempt),
+    locationTrail: locationTrailOf(registration),
     answers: responseDetails(test, registration)
   };
 }
@@ -776,16 +798,19 @@ export async function decideRegistration(req, code, registrationId, decision, op
   const { test, registration } = await requireOwnedRegistration(req, code, registrationId);
   if (!['approve', 'reject'].includes(decision)) throw new PublicTestError(400, 'Invalid registration action.');
   const decidedAt = now();
+  // The teacher's own decision: never "approved automatically", whatever came before.
   await updateRegistrationFields(test.code, registrationId, {
     status: decision === 'approve' ? 'approved' : 'rejected',
-    decidedAt
+    decidedAt,
+    autoApproved: false
   });
   if (options.compact) {
     return compactAction(test, {
       registration: dashboardRegistration(test, {
         ...registration,
         status: decision === 'approve' ? 'approved' : 'rejected',
-        decidedAt
+        decidedAt,
+        autoApproved: false
       }, dashboardManualQuestionIds(test))
     });
   }
@@ -805,7 +830,7 @@ export async function bulkDecision(req, code, decision, raw = {}, options = {}) 
   const filter = chosen
     ? { id: { $in: [...chosen] }, status: { $ne: status } }
     : { status: 'pending' };
-  const changed = await updateRegistrationsWhere(test.code, filter, { $set: { status, decidedAt: now() } });
+  const changed = await updateRegistrationsWhere(test.code, filter, { $set: { status, decidedAt: now(), autoApproved: false } });
   return actionResult(req, code, test, options.compact, { affectedCount: changed.modifiedCount });
 }
 
@@ -1541,7 +1566,10 @@ async function clearTestRun(test) {
   });
   // Every paper and its draw slot go - a paper made ahead too, being made from
   // that slot; the registrations (and approvals) stay.
-  await updateRegistrationsWhere(test.code, {}, { $set: { attempt: null, paperSlot: null }, $unset: { preparedPaper: '', preparedBasis: '' } });
+  // When students were seen waiting, and their tries at Begin, belonged to that run too.
+  await updateRegistrationsWhere(test.code, {}, {
+    $set: { attempt: null, paperSlot: null }, $unset: { preparedPaper: '', preparedBasis: '', waitingFirstAt: '', waitingLastAt: '', locationEntries: '' }
+  });
 }
 
 /**

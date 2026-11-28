@@ -77,7 +77,11 @@ export function dashboardCounts(rows, perStudent = false) {
     submitted: rows.filter((row) => row.attemptStatus === 'submitted').length,
     awaitingMarking: rows.filter((row) => row.attemptStatus === 'submitted' && row.manualTotal > row.manualGraded).length,
     owedTime: rows.filter((row) => row.attemptStatus === 'in_progress' && (row.isPaused || row.extraMs > 0)).length,
-    handedInByClose: rows.filter((row) => row.attemptStatus === 'submitted' && row.submittedBy === 'admin').length
+    handedInByClose: rows.filter((row) => row.attemptStatus === 'submitted' && row.submittedBy === 'admin').length,
+    // Let in, but no paper begun; and since when the longest-waiting request has waited.
+    notBegun: rows.filter((row) => row.status === 'approved' && !row.attemptStatus).length,
+    oldestPendingAt: rows.filter((row) => row.status === 'pending' && row.requestedAt)
+      .map((row) => row.requestedAt).sort()[0] ?? null
   };
 }
 

@@ -20,6 +20,7 @@ import { LIST_URL, apiPath, plural, timeOnly } from './attendance-paths.js';
 import { SessionForm } from './SessionForm.jsx';
 import { LiveQr } from './LiveQr.jsx';
 import { AddStudentDialog } from './AddStudentDialog.jsx';
+import { savingMark, useMarkQueue } from './useMarkQueue.js';
 
 function BackLink({ go }) {
   return (
@@ -75,6 +76,10 @@ const addBody = (person) => (person.isGuest
   ? { as: 'guest', sapId: person.sapId, name: person.name }
   : { as: 'college', lookup: person.email, name: person.name });
 const canAdd = (person) => Boolean(person.isGuest ? person.sapId : person.email);
+/** An absentee as the mark queue takes them (useMarkQueue). */
+const queueEntry = (person) => ({
+  key: person.key, name: person.name, sapId: person.sapId || null, email: person.isGuest ? null : person.email, isGuest: Boolean(person.isGuest), body: addBody(person)
+});
 
 /** "Shown on screen: Marked · Late, Guest · Search "ab" · Name: A–Z" - the line a filtered download carries. */
 function describeView({ tab, groups, filters, search, sorts, sort }) {
@@ -101,12 +106,14 @@ function PickBox({ checked, mixed = false, onChange, label }) {
   );
 }
 
+/** A mark still on its way (mark.saving) shows as Saving, and cannot be chosen or removed until it lands. */
 function MarkRow({ mark, index, isNew, picked, onPick, showDistance, onAction }) {
   const removed = mark.status === 'rejected';
+  const { saving } = mark;
   return (
     <tr className={[removed && 'is-removed', isNew && 'is-new', picked && 'is-picked'].filter(Boolean).join(' ') || undefined}>
       <td className="att-num">
-        <PickBox checked={picked} onChange={onPick} label={`Choose ${mark.name}`}/>
+        {!saving && <PickBox checked={picked} onChange={onPick} label={`Choose ${mark.name}`}/>}
         <span className="att-index">{index + 1}</span>
       </td>
       <td className="att-who">
@@ -134,9 +141,11 @@ function MarkRow({ mark, index, isNew, picked, onPick, showDistance, onAction })
             : <span className="att-flag is-soft" title={`GPS accurate to ±${mark.location.accuracyMeters} m`}>{mark.location.distanceMeters} m?</span>}
         </td>
       )}
-      <td className="att-status-cell"><span className={`att-status is-${mark.status}`}>{removed ? 'Removed' : mark.status === 'present' ? 'Present' : 'Pending'}</span></td>
+      <td className="att-status-cell">
+        <span className={`att-status is-${saving ? 'saving' : mark.status}`}>{saving ? 'Saving…' : removed ? 'Removed' : mark.status === 'present' ? 'Present' : 'Pending'}</span>
+      </td>
       <td className="att-row-action">
-        <button className="link-button" type="button" onClick={() => onAction(mark, removed ? 'restore' : 'reject')}>{removed ? 'Restore' : 'Remove'}</button>
+        {!saving && <button className="link-button" type="button" onClick={() => onAction(mark, removed ? 'restore' : 'reject')}>{removed ? 'Restore' : 'Remove'}</button>}
       </td>
     </tr>
   );
@@ -185,16 +194,32 @@ export function AttendanceSessionScreen({ code, go, showToast }) {
   const closeAdding = useCallback(() => setAdding(false), []);
 
   // Marks this screen has already shown: one that arrives later slides in, so
-  // the teacher sees who just scanned. Nothing animates on the first load.
+  // the teacher sees who just scanned. Nothing animates on the first load, nor
+  // a mark the teacher added - its Saving row slid in already (savingKeys).
   const seen = useRef(null);
+  const savingKeys = useRef(new Set());
   const [fresh, setFresh] = useState(() => new Set());
   const show = useCallback((next) => {
     const ids = next.marks.map((mark) => mark.id);
-    setFresh(seen.current ? new Set(ids.filter((id) => !seen.current.has(id))) : new Set());
+    const arrived = next.marks.filter((mark) => !seen.current?.has(mark.id) && !savingKeys.current.has(mark.key)).map((mark) => mark.id);
+    setFresh(seen.current ? new Set(arrived) : new Set());
     seen.current = new Set(ids);
     setSession(next);
   }, []);
-  const load = useCallback(() => api(apiPath(code)).then((data) => show(data.session)), [code, show]);
+  // The session a change sends back is the newest there is. A poll asked for
+  // before it landed may come back after it, without that change: it is let go,
+  // and the next one shows the session as it is.
+  const lastChange = useRef(0);
+  const showChange = useCallback((next) => {
+    lastChange.current = performance.now();
+    show(next);
+  }, [show]);
+  const load = useCallback(() => {
+    const askedAt = performance.now();
+    return api(apiPath(code)).then((data) => { if (askedAt >= lastChange.current) show(data.session); });
+  }, [code, show]);
+  const queue = useMarkQueue({ code, onSession: showChange, showToast });
+  useEffect(() => { savingKeys.current = new Set(queue.entries.map((entry) => entry.key)); }, [queue.entries]);
   usePageTitle(session?.title, 'Attendance');
   useEffect(() => { load().catch((error) => showToast(error.message)); }, [load, showToast]);
   // New marks appear while the QR is up - and with them the next QR codes.
@@ -230,7 +255,7 @@ export function AttendanceSessionScreen({ code, go, showToast }) {
     setBusy(true);
     try {
       const data = await run();
-      if (data?.session) show(data.session);
+      if (data?.session) showChange(data.session);
       return data;
     } catch (error) {
       showToast(error.message);
@@ -241,20 +266,28 @@ export function AttendanceSessionScreen({ code, go, showToast }) {
   if (!session) return <Skeleton rows={6} label="Loading attendance"/>;
 
   /* What is on screen */
+  // Whoever is in the mark queue shows at once - marked, off the absent list -
+  // with a Saving row until the session comes back with their real mark.
+  const onSession = new Set(session.marks.map((mark) => mark.key));
+  const saving = queue.entries.filter((entry) => !onSession.has(entry.key)).map((entry) => savingMark(entry, session.round || 1));
+  const marks = saving.length ? [...session.marks, ...saving] : session.marks;
+  const taken = new Map([...saving.map((mark) => [mark.key, 'saving']), ...session.marks.map((mark) => [mark.key, 'marked'])]);
   const groups = attendanceFilters(session);
   const markSorts = session.locationRequired ? [...MARK_SORTS, DISTANCE_SORT] : MARK_SORTS;
   const searchText = search.trim().toLowerCase();
-  const absent = absentees(roster, session.marks);
+  const absent = absentees(roster, marks);
   const onAbsent = tab === 'absent';
   const view = onAbsent
     ? { groups: ABSENT_FILTERS, filters: absentFilters, setFilters: setAbsentFilters, sorts: ABSENT_SORTS, sort: absentSort, setSort: setAbsentSort, all: absent, rowId: (row) => row.key }
-    : { groups, filters, setFilters, sorts: markSorts, sort, setSort, all: session.marks, rowId: (row) => row.id };
+    : { groups, filters, setFilters, sorts: markSorts, sort, setSort, all: marks, rowId: (row) => row.id };
   const searched = view.all.filter((row) => matchesSearch(row, searchText));
   const filtered = applyFilters(searched, view.groups, view.filters);
   const rows = onAbsent ? sortAbsent(filtered, absentSort) : sortMarks(filtered, sort);
+  // A Saving row is not on the server yet: it cannot be chosen or downloaded.
+  const settled = rows.filter((row) => !row.saving);
   const narrowed = onAbsent || Boolean(searchText) || view.filters.length > 0 || view.sort !== usualSort(view.sorts);
-  const picked = rows.filter((row) => selected.has(view.rowId(row)));
-  const allPicked = rows.length > 0 && picked.length === rows.length;
+  const picked = settled.filter((row) => selected.has(view.rowId(row)));
+  const allPicked = settled.length > 0 && picked.length === settled.length;
   const showTabs = absent.length > 0 || onAbsent;
 
   const pick = (id) => setSelected((current) => {
@@ -262,12 +295,13 @@ export function AttendanceSessionScreen({ code, go, showToast }) {
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  const pickAll = () => setSelected(allPicked ? new Set() : new Set(rows.map(view.rowId)));
+  const pickAll = () => setSelected(allPicked ? new Set() : new Set(settled.map(view.rowId)));
   const clearView = () => { setSearch(''); view.setFilters([]); };
 
   /* Doing things */
   const round = session.rounds.at(-1);
-  const marked = session.presentCount + session.pendingCount;
+  const presentCount = session.presentCount + saving.length;
+  const marked = presentCount + session.pendingCount;
   const close = () => {
     if (session.pendingCount && !window.confirm(`Close attendance and mark ${plural(session.pendingCount, 'student')} present?`)) return;
     act(() => post(apiPath(code, '/close')));
@@ -286,18 +320,15 @@ export function AttendanceSessionScreen({ code, go, showToast }) {
       showToast(`${plural(data.changed, 'student')} ${action === 'reject' ? 'removed' : 'put back'}.`, 'success');
     }
   };
-  const markPresent = async (people) => {
-    const data = await act(() => post(apiPath(code, '/marks'), { people: people.filter(canAdd).map(addBody) }));
-    if (!data) return;
+  // Into the queue: off the absent list at once, saved in the background, a toast when they are in.
+  const markPresent = (people) => {
+    queue.add(people.filter(canAdd).map(queueEntry));
     setSelected(new Set());
-    const skipped = (data.skipped || []).map((entry) => `${entry.name}: ${entry.reason}`).join(' ');
-    const added = data.added ? `${plural(data.added, 'student')} marked present.` : '';
-    showToast(skipped ? `${added}${added ? ' ' : ''}Not added - ${skipped}` : added, skipped ? 'error' : 'success');
   };
   const patch = (body) => act(() => api(apiPath(code), { method: 'PATCH', body: JSON.stringify(body) }));
   const saveDetails = async (body) => {
     const data = await api(apiPath(code), { method: 'PATCH', body: JSON.stringify(body) });
-    show(data.session);
+    showChange(data.session);
     setEditing(false);
     showToast('Changes saved.');
   };
@@ -306,7 +337,7 @@ export function AttendanceSessionScreen({ code, go, showToast }) {
   const exportShown = () => {
     if (!narrowed) return exportAll();
     const note = describeView({ tab, groups: view.groups, filters: view.filters, search: search.trim(), sorts: view.sorts, sort: view.sort });
-    const body = onAbsent ? { absent: rows.map((row) => row.key), note } : { ids: rows.map((row) => row.id), note };
+    const body = onAbsent ? { absent: rows.map((row) => row.key), note } : { ids: settled.map((row) => row.id), note };
     return downloadFile(apiPath(code, '/export.xlsx'), `${code}-attendance.xlsx`, body).catch((error) => showToast(error.message));
   };
   const remove = async () => {
@@ -349,7 +380,10 @@ export function AttendanceSessionScreen({ code, go, showToast }) {
       </header>
 
       {editing && <SessionForm session={session} onSave={saveDetails} onCancel={() => setEditing(false)} showToast={showToast}/>}
-      {adding && <AddStudentDialog code={code} onAdded={show} onClose={closeAdding} showToast={showToast}/>}
+      {adding && (
+        <AddStudentDialog code={code} roster={roster} taken={taken} onAdd={queue.add} waiting={queue.entries.length} retrying={queue.retrying}
+          onClose={closeAdding}/>
+      )}
 
       {/* The list on the left scrolls inside itself; the QR on the right stays in view. */}
       <div className="att-board">
@@ -357,7 +391,7 @@ export function AttendanceSessionScreen({ code, go, showToast }) {
           {/* Absentees are worked out from the class's other sessions: no tabs until there are some. */}
           {showTabs && (
             <div className="att-tabs" role="tablist" aria-label="Which list">
-              {[['marked', 'Marked', session.marks.length], ['absent', 'Absent', absent.length]].map(([id, label, count]) => (
+              {[['marked', 'Marked', marks.length], ['absent', 'Absent', absent.length]].map(([id, label, count]) => (
                 <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'is-on' : undefined} onClick={() => setTab(id)}>
                   {label}<span className="att-tab-count">{count}</span>
                 </button>
@@ -431,7 +465,7 @@ export function AttendanceSessionScreen({ code, go, showToast }) {
                         onPick={() => pick(person.key)} busy={busy} onMarkPresent={markPresent}/>
                     ))
                     : rows.map((mark, index) => (
-                      <MarkRow key={mark.id} mark={mark} index={index} isNew={fresh.has(mark.id)} picked={selected.has(mark.id)} onPick={() => pick(mark.id)}
+                      <MarkRow key={mark.id} mark={mark} index={index} isNew={mark.saving || fresh.has(mark.id)} picked={selected.has(mark.id)} onPick={() => pick(mark.id)}
                         showDistance={session.locationRequired} onAction={onAction}/>
                     ))}
                 </tbody>
@@ -455,7 +489,7 @@ export function AttendanceSessionScreen({ code, go, showToast }) {
               <span>marked</span>
             </div>
             <div className="att-breakdown">
-              <span><i className="dot is-present"/>{session.presentCount} present</span>
+              <span><i className="dot is-present"/>{presentCount} present</span>
               <span><i className="dot is-pending"/>{session.pendingCount} pending</span>
               {session.rejectedCount > 0 && <span><i className="dot is-rejected"/>{session.rejectedCount} removed</span>}
               {absent.length > 0 && (

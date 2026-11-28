@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BarChart3, ChevronDown, ClipboardList, House, KeyRound, LogOut, Menu, UserCheck, Users, X } from 'lucide-react';
+import { BarChart3, ChevronDown, ClipboardList, House, KeyRound, LogOut, Menu, School, UserCheck, Users, X } from 'lucide-react';
 import { BRAND } from '../brand.js';
 import { primaryLinkOf } from '../lib/admin-navigation.js';
 
@@ -43,6 +43,8 @@ export function SiteHeader({ auth, route, go, onChangePassword, onSignOut }) {
   // Preparation and live management are separate from evaluation.
   const links = [
     { id: 'home', url: '/', label: 'Home', icon: House },
+    // Every college account - a teacher's classes, or the classes a student is in.
+    user && !user.isGuest && { id: 'classrooms', url: '/?page=classrooms', label: 'Classrooms', icon: School },
     isAdmin && { id: 'quizzes', url: '/?admin=quizzes', label: 'Quizzes', icon: ClipboardList },
     isAdmin && { id: 'results', url: '/?admin=results', label: 'Results', icon: BarChart3 },
     isAdmin && { id: 'attendance', url: '/?admin=attendance', label: 'Attendance', icon: UserCheck },
@@ -65,7 +67,7 @@ export function SiteHeader({ auth, route, go, onChangePassword, onSignOut }) {
     <header className={`site-header nav-bar${menuOpen ? ' is-menu-open' : ''}`} ref={headerRef}>
       <a className="nav-brand" href="/" onClick={open('/')} aria-label={`${BRAND.name} home`}>
         <img className="nav-brand-logo" src="/logo.svg" alt="" width="30" height="30"/>
-        <span className="nav-brand-name">{BRAND.wordmark}<span className="nav-brand-dot">.</span></span>
+        <span className="nav-brand-name" translate="no">{BRAND.wordmark}<span className="nav-brand-dot">.</span></span>
         {BRAND.org && <span className="nav-brand-org">{BRAND.org}</span>}
       </a>
 

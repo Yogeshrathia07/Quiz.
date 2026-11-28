@@ -41,6 +41,7 @@ function PasswordFields({ password, setPassword, confirm, setConfirm, label = 'P
       </span>
       <input
         id="auth-new-password"
+        name="new-password"
         className="text-input"
         type={shown ? 'text' : 'password'}
         required
@@ -55,6 +56,7 @@ function PasswordFields({ password, setPassword, confirm, setConfirm, label = 'P
       <label className="field-label" htmlFor="auth-confirm-password">Confirm password</label>
       <input
         id="auth-confirm-password"
+        name="confirm-password"
         className="text-input"
         type={shown ? 'text' : 'password'}
         required
@@ -157,14 +159,17 @@ export function AuthForm({ microsoft = null, returnTo = '/', onSignedIn, showToa
       <label className="field-label" htmlFor="auth-email">College email</label>
       <input
         id="auth-email"
+        name="email"
         className="text-input"
         type="email"
+        spellCheck={false}
+        autoCapitalize="none"
         required
         autoComplete="username"
         readOnly={mode !== 'login' && codeSent}
         value={email}
         onChange={(event) => setEmail(event.target.value)}
-        placeholder="Your college email"
+        placeholder="Your college email…"
       />
     </>
   );
@@ -179,6 +184,7 @@ export function AuthForm({ microsoft = null, returnTo = '/', onSignedIn, showToa
           <label className="field-label" htmlFor="auth-password">Password</label>
           <input
             id="auth-password"
+            name="password"
             className="text-input"
             type="password"
             required
@@ -231,6 +237,8 @@ export function AuthForm({ microsoft = null, returnTo = '/', onSignedIn, showToa
           {/* The whole row for the six digits, so they always show in full; asking again is a line under it. */}
           <input
             id="auth-code"
+            name="code"
+            spellCheck={false}
             className="text-input otp-input"
             required
             autoFocus
@@ -266,6 +274,7 @@ export function AuthForm({ microsoft = null, returnTo = '/', onSignedIn, showToa
               <label className="field-label" htmlFor="auth-name">Full name</label>
               <input
                 id="auth-name"
+                name="name"
                 className="text-input"
                 required
                 minLength="2"

@@ -1,8 +1,9 @@
 import QRCode from 'qrcode';
-import { tests } from '../db/index.js';
+import { registrations, tests } from '../db/index.js';
 import { PublicTestError } from '../lib/errors.js';
 import { hash, randomId } from '../lib/crypto.js';
 import { now } from '../lib/time.js';
+import { ADMISSION_SWITCHES } from '../domain/admission.js';
 import { buildTest, timeMs } from '../domain/test-builder.js';
 import { endModeOf, startModeOf } from '../domain/attempt-rules.js';
 import { publicTest } from '../domain/presenters.js';
@@ -10,7 +11,9 @@ import { activeQuestions } from '../domain/question-bank.js';
 import { hasQuestionTimers } from '../domain/strict-timing.js';
 import { qrSvg } from '../domain/qr-art.js';
 import { requireImages } from './question-image-service.js';
-import { adminEmail, invalidateTestCache, publicCode, requireOwnedTest, requireTest, testDocByCode, updateTest } from '../data/test-repository.js';
+import {
+  GUEST_SEATS, STUDENT_SEATS, adminEmail, invalidateTestCache, publicCode, requireOwnedTest, requireTest, testDocByCode, updateRegistrationsWhere, updateTest
+} from '../data/test-repository.js';
 
 /** Where each active question sits in the stored bank array. */
 const activeQuestionPositions = (test) => (test.questions || [])
@@ -302,6 +305,37 @@ export async function setNavigation(req, code, raw = {}) {
   await updateTest(test.code, { $set: { ...set, updatedAt: now() } });
   const updated = await requireOwnedTest(req, code, { withStudents: false });
   return { ok: true, code: updated.code, test: publicTest(updated) };
+}
+
+/**
+ * The dashboard's switches for letting students in (domain/admission.js),
+ * which work before and during the test: approve college accounts, approve
+ * guests. Turning one on also lets in everyone of that kind still waiting -
+ * that is what the teacher means by it. Returns their ids, so their pages
+ * hear of it.
+ */
+export async function setAdmission(req, code, raw = {}) {
+  const test = await requireOwnedTest(req, code, { withStudents: false });
+  if (test.isClosed) throw new PublicTestError(409, 'This test is complete. Resume it before changing who gets in.');
+  const set = Object.fromEntries(ADMISSION_SWITCHES.filter((name) => typeof raw[name] === 'boolean').map((name) => [name, raw[name]]));
+  if (!Object.keys(set).length) throw new PublicTestError(400, 'Say which admission switch should change.');
+  await updateTest(test.code, { $set: { ...set, updatedAt: now() } });
+
+  const kinds = [set.autoApproveStudents === true && STUDENT_SEATS, set.autoApproveGuests === true && GUEST_SEATS].filter(Boolean);
+  const waiting = kinds.length
+    ? await registrations().find(
+      { testCode: test.code, status: 'pending', ...(kinds.length === 1 ? kinds[0] : {}) },
+      { projection: { _id: 0, id: 1 } }
+    ).toArray()
+    : [];
+  const approvedIds = waiting.map((entry) => entry.id);
+  if (approvedIds.length) {
+    const decidedAt = now();
+    // Only while still pending: a request the teacher decided meanwhile stays decided.
+    await updateRegistrationsWhere(test.code, { id: { $in: approvedIds }, status: 'pending' }, { $set: { status: 'approved', decidedAt, autoApproved: true } });
+  }
+  const updated = await requireOwnedTest(req, code, { withStudents: false });
+  return { ok: true, code: updated.code, test: publicTest(updated), approvedIds, affectedCount: approvedIds.length };
 }
 
 export async function testQrSvg(code, joinUrl) {

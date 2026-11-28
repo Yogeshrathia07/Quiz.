@@ -1,11 +1,14 @@
 import { describeEvent, keptEvents } from './integrity.js';
 import { kindWord } from './device.js';
+import { locationLogEntries } from './location-log.js';
 
 /**
  * Every answer a student saves is appended to `attempt.answerLog`, capped so
  * a class of 200 stays well inside MongoDB's document limit. The integrity
  * events keep their own capped log. This file merges both, plus the
- * registration and attempt milestones, into one timeline per student.
+ * registration and attempt milestones and every location check (each try at
+ * Begin and each reading on the paper - domain/location-log.js), into one
+ * timeline per student.
  */
 export const ANSWER_LOG_MAX = 150;
 // Typing a short answer autosaves every half second; saves of the same
@@ -96,6 +99,8 @@ export function activityLog(test, registration) {
     if (attempt.status === 'submitted') add(attempt.submittedAt, 'submit', attempt.submittedBy === 'time' ? 'Submitted automatically (time up)' : 'Submitted the test');
   }
   add(registration.exitedAt, 'submit', 'Signed out (guest) - paper submitted');
+  // Where they were: each try at Begin, refused ones too, and each reading while the paper was open.
+  entries.push(...locationLogEntries(registration));
 
   return entries
     .map((entry, order) => ({ ...entry, order }))

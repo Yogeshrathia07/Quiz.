@@ -19,6 +19,7 @@ import { oneLine } from '../domain/rich-text.js';
 import { imageView } from '../domain/question-image.js';
 import { PublicTestError } from '../lib/errors.js';
 import { answerState, questionResponse } from '../domain/question-statistics.js';
+import { feedbackSummary } from '../domain/feedback.js';
 export { answerState } from '../domain/question-statistics.js';
 
 /** Only what the overview reads: never answer text or events. */
@@ -442,4 +443,27 @@ export async function questionStatistics(req, code, questionId) {
       correctOptions: (question.correctOptions || []).map(String) },
     responses
   };
+}
+
+/**
+ * The Analysis tab's Feedback: what the class said of the test after handing
+ * in (domain/feedback.js) - read from the submitted papers alone, each with
+ * who sent it.
+ */
+export async function testFeedback(req, code) {
+  const test = await requireOwnedTest(req, code, { withStudents: false });
+  const papers = [];
+  const cursor = registrations().find({ testCode: test.code, 'attempt.status': 'submitted' }, {
+    projection: { _id: 0, fullName: 1, sapId: 1, collegeEmail: 1, accountType: 1, 'attempt.feedback': 1 }
+  });
+  for await (const registration of cursor) {
+    papers.push({
+      feedback: registration.attempt?.feedback || null,
+      name: registration.fullName,
+      sapId: registration.sapId,
+      email: registration.collegeEmail,
+      guest: registration.accountType === 'guest' || /@guest\.test$/i.test(registration.collegeEmail || '')
+    });
+  }
+  return { feedback: feedbackSummary(papers) };
 }

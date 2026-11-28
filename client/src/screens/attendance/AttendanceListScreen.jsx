@@ -12,6 +12,7 @@ import { LIST_URL, plural, sessionUrl } from './attendance-paths.js';
 import { SessionForm } from './SessionForm.jsx';
 import { SessionDateFilter } from './SessionDateFilter.jsx';
 import { EMPTY_SESSION_DATES, sessionDateFilter } from './session-dates.js';
+import { classroomUrl, TEACHER_CLASSES, teacherClassPath } from '../../lib/classroom-paths.js';
 
 const SORTS = [
   { id: 'date', label: 'Date', icon: CalendarDays, directions: [{ id: 'desc', label: 'Newest first' }, { id: 'asc', label: 'Oldest first' }] },
@@ -32,6 +33,9 @@ export function AttendanceListScreen({ go, showToast }) {
   const data = register.data || null;
   // Keep the form in the address so the navbar, Back and browser history agree.
   const creating = new URLSearchParams(window.location.search).get('new') === '1';
+  // From a classroom (?classroom=CLS-...): the new session is the class's (its absent list is everyone in it).
+  const classCode = creating ? new URLSearchParams(window.location.search).get('classroom') : null;
+  const classroom = useCached(classCode ? teacherClassPath(classCode) : null).data?.classroom || null;
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState([]);
   const [dates, setDates] = useState(EMPTY_SESSION_DATES);
@@ -49,8 +53,8 @@ export function AttendanceListScreen({ go, showToast }) {
   const dated = searched.filter(calendar.test);
   const shown = sortSessions(applyFilters(dated, GROUPS, filters), sort);
   const open = (event, code) => { event.preventDefault(); go(sessionUrl(code)); };
-  const backLabel = 'Back to Attendance';
-  const leaveForm = () => go(LIST_URL);
+  const backLabel = classCode ? 'Back to the classroom' : 'Back to Attendance';
+  const leaveForm = () => go(classCode ? classroomUrl(classCode, 'attendance') : LIST_URL);
 
   return (
     <section className="min-page att-page">
@@ -74,8 +78,10 @@ export function AttendanceListScreen({ go, showToast }) {
       </header>
 
       {showForm && (
-        <SessionForm lastVenue={data.lastVenue} showToast={showToast} onCancel={leaveForm} onSave={async (body) => {
-          const created = await post('/api/admin/attendance', body);
+        <SessionForm key={classroom?.code || 'plain'} lastVenue={data.lastVenue} showToast={showToast} onCancel={leaveForm}
+          classroom={classCode ? { code: classCode, title: classroom?.title || '' } : null} onSave={async (body) => {
+          const created = await post('/api/admin/attendance', { ...body, ...(classCode ? { classCode } : {}) });
+          if (classCode) dropCached(TEACHER_CLASSES);
           // This list and the home page are asked for fresh next time, with the new session in them.
           dropCached('/api/admin/attendance');
           dropCached('/api/admin/home');

@@ -1,0 +1,110 @@
+/* ------------------------------------------- Feedback after handing in
+   The student's card under their result (FeedbackCard.jsx): stars, how hard
+   it felt, a few words - all optional. Then the teacher's Feedback view on
+   the Analysis tab (FeedbackView.jsx): the class's stars and difficulty
+   beside each student's response, which scroll on their own wider than a phone. */
+
+.result-feedback{display:grid;gap:var(--space-3);margin-top:var(--space-4);padding-top:var(--space-4);border-top:1px solid var(--border);text-align:left}
+.join-card .result-feedback{margin-top:var(--space-4)}
+.feedback-head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2)}
+.feedback-head h2{margin:0;color:var(--text);font-size:var(--text-md);font-weight:700}
+.feedback-optional{flex:none;padding:var(--space-0-5) var(--space-2);border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text-muted);font-size:var(--text-xs);font-weight:700}
+.feedback-field{display:grid;gap:var(--space-1-5);min-width:0}
+.feedback-field .field-label{margin:0}
+
+/* Five stars: outlined grey at rest, filled blue up to the one chosen; a lighter blue while the pointer previews another.
+   Their word always sits on its own line under them, so a longer word ("Excellent") never moves anything. */
+.feedback-stars-row{display:grid;justify-items:start;gap:var(--space-1)}
+.feedback-stars{display:flex;gap:var(--space-0-5)}
+.feedback-star{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:var(--radius-pill);background:transparent;color:var(--text-muted);cursor:pointer;transition:background var(--dur-hover),color var(--dur-hover),transform var(--dur-press)}
+.feedback-star svg{fill:transparent;transition:fill var(--dur-hover)}
+.feedback-star.is-on{color:var(--primary)}
+.feedback-star.is-on svg{fill:var(--primary)}
+.feedback-stars:hover .feedback-star.is-on{color:var(--primary-text)}
+.feedback-stars:hover .feedback-star.is-on svg{fill:var(--primary-text)}
+.feedback-star:hover:not(:disabled){background:rgb(var(--primary-rgb) / .12)}
+.feedback-star:active:not(:disabled){background:rgb(var(--primary-rgb) / .22);transform:scale(.92)}
+.feedback-star:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.feedback-star:disabled{cursor:default;opacity:.55}
+.feedback-star-word{min-height:calc(var(--text-sm) * 1.4);padding-left:var(--space-2-5);color:var(--text-soft);font-size:var(--text-sm);font-weight:650;line-height:1.4}
+
+/* How hard: three equal parts across the card, whatever their words. */
+.segmented.feedback-difficulty{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+.feedback-difficulty button{min-width:0;padding:var(--space-1-5) var(--space-2);font-size:var(--text-sm);white-space:normal;line-height:var(--leading-tight)}
+.feedback-difficulty button:hover:not(:disabled):not(.is-on){background:rgb(var(--white-rgb) / .06);color:var(--text)}
+.feedback-difficulty button.is-on:hover:not(:disabled){background:var(--primary-fill-hover)}
+.feedback-difficulty button:active:not(:disabled){background:var(--primary-fill-pressed);color:var(--white)}
+.feedback-difficulty button:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+
+.feedback-comment{min-height:84px;resize:vertical}
+.feedback-count{justify-self:end;color:var(--text-muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums}
+.result-feedback .feedback-final{margin:0}
+.feedback-error{margin:0;color:var(--bad);font-size:var(--text-sm);line-height:var(--leading)}
+.feedback-actions{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+.join-card .feedback-actions .button{flex:1 1 120px;margin-top:0}
+
+/* Sent: thanks, what was sent, and a way to change it. Folded away: one line. */
+.result-feedback.is-sent{gap:var(--space-1)}
+.feedback-thanks{display:flex;align-items:center;gap:var(--space-1-5);margin:0;color:var(--ok-text);font-size:var(--text-base);font-weight:700}
+.feedback-thanks svg{flex:none}
+.feedback-sent-line{margin:0;color:var(--text-muted);font-size:var(--text-sm)}
+.result-feedback .link-button{justify-self:start;min-height:32px;color:var(--primary-text)}
+.result-feedback .link-button:hover{color:var(--text)}
+.result-feedback.is-folded{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-1) var(--space-3)}
+.result-feedback.is-folded p{margin:0;color:var(--text-soft);font-size:var(--text-sm)}
+
+/* ---------------------------------------- The teacher's Feedback view */
+.fb-view{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:var(--space-3);min-width:0;min-height:0}
+.fb-summary,.fb-comments{display:grid;align-content:start;gap:var(--space-3);min-width:0;min-height:0;padding:var(--space-4)}
+.fb-summary{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.fb-view h2{margin:0;color:var(--text);font-size:var(--text-md);font-weight:650}
+.fb-view h3{margin:0;color:var(--text-muted);font-size:var(--text-xs);font-weight:750;letter-spacing:.05em;text-transform:uppercase}
+.fb-score{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-3)}
+.fb-score strong{color:var(--text);font-size:var(--text-2xl);font-weight:750;line-height:1;font-variant-numeric:tabular-nums}
+.fb-score small{color:var(--text-muted);font-size:var(--text-sm);font-weight:650}
+.fb-given{margin:0;color:var(--text-soft);font-size:var(--text-sm)}
+.fb-rated{white-space:nowrap}
+.fb-stars{display:inline-flex;gap:var(--space-0-5);color:var(--text-muted)}
+.fb-stars svg{fill:transparent}
+.fb-stars svg.is-on{color:var(--primary);fill:var(--primary)}
+
+/* The stars and the difficulty as bars: the label, the bar (blue, like every chart), how many. */
+.fb-bars{display:grid;gap:var(--space-2);margin:0;padding:0;list-style:none}
+.fb-bars li{display:grid;grid-template-columns:84px minmax(0,1fr) 36px;align-items:center;gap:var(--space-2-5)}
+.fb-bar-name{display:inline-flex;align-items:center;gap:var(--space-1);color:var(--text-soft);font-size:var(--text-sm);white-space:nowrap}
+.fb-bar{height:8px;border-radius:var(--radius-pill);background:var(--bg-raised);overflow:hidden}
+.fb-bar span{display:block;height:100%;border-radius:inherit;background:var(--primary)}
+.fb-bar-count{color:var(--text);font-size:var(--text-sm);font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+
+/* The responses: one card each - who, their stars and difficulty, then their words. */
+.fb-comments{grid-template-rows:auto minmax(0,1fr)}
+.fb-comments-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:var(--space-1) var(--space-3)}
+.fb-comments-head p{margin:0;color:var(--text-muted);font-size:var(--text-xs)}
+.fb-list{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;border-radius:var(--radius-md)}
+.fb-items{display:grid;align-content:start;gap:var(--space-2-5);margin:0;padding:0;list-style:none}
+.fb-list:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.fb-item{display:grid;gap:var(--space-1-5);padding:var(--space-3) var(--space-3-5);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-raised)}
+.fb-item-who{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-0-5) var(--space-2);min-width:0}
+.fb-item-who strong{color:var(--text);font-size:var(--text-base);font-weight:700;overflow-wrap:anywhere}
+.fb-item-who span{color:var(--text-muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums}
+.fb-item p.fb-no-comment{color:var(--text-muted);font-size:var(--text-sm);font-style:italic}
+.fb-item-meta{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-2-5);color:var(--text-muted);font-size:var(--text-xs);font-weight:650}
+.fb-item p{margin:0;color:var(--text);font-size:var(--text-base);line-height:var(--leading);white-space:pre-wrap;overflow-wrap:anywhere}
+.fb-empty{margin:0;color:var(--text-muted);font-size:var(--text-sm);line-height:var(--leading)}
+
+/* Wider than a phone, one window tall (the Analysis tab's --ov-fit): the responses scroll inside their card. */
+@media (min-width:761px){
+  .an-view.is-feedback{grid-template-rows:auto minmax(0,1fr)}
+  .an-view.is-feedback .fb-view{height:100%}
+}
+@media (min-width:761px) and (max-width:1000px){
+  .fb-view{grid-template-columns:minmax(230px,280px) minmax(0,1fr)}
+  .fb-bars li{grid-template-columns:76px minmax(0,1fr) 32px;gap:var(--space-2)}
+}
+/* Phones: the figures, then the responses; the page does the scrolling. */
+@media (max-width:760px){
+  .an-view.is-feedback{grid-template-rows:auto auto}
+  .fb-view{grid-template-columns:minmax(0,1fr)}
+  .fb-summary,.fb-comments{padding:var(--space-3)}
+  .fb-summary,.fb-list{overflow:visible}
+}

@@ -1,8 +1,7 @@
 /* ---------------------------------------------------------- Results tab
    One line per paper - who, answered, marks, finished, Review - and a small
-   card per paper on a phone. Freezing sits with the other actions. */
+   card per paper on a phone. Freezing sits with the other actions, in ⋮. */
 .results-frozen-note{display:flex;align-items:center;gap:var(--space-2);margin:0 var(--space-4) var(--space-2-5);padding:var(--space-2-5) var(--space-3);border-radius:var(--r-md);background:rgb(var(--primary-rgb) / .1);color:var(--primary-text);font-size:var(--text-base);font-weight:600}
-.freeze-toggle.is-frozen{border-color:var(--primary);background:rgb(var(--primary-rgb) / .14);color:var(--primary-text)}
 .review-table tr.result-row{cursor:pointer}
 .review-table .result-score{white-space:nowrap}
 .review-table .result-to-mark{display:inline-flex;align-items:center;gap:var(--space-0-5);margin-left:var(--space-2);padding:var(--space-0-5) var(--space-1-5);border-radius:var(--radius-pill);background:rgb(var(--warn-rgb) / .16);color:var(--warn);font-size:var(--text-xs);font-weight:700;vertical-align:middle}
@@ -50,7 +49,7 @@
 .review-head .review-modes button{min-height:0;height:100%;padding-top:0;padding-bottom:0}
 .review-nav{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--space-2);align-items:center}
 .review-nav .select{min-width:0;width:100%;min-height:42px}
-.review-step{display:grid;place-items:center;width:42px;height:42px;padding:0;border:1px solid var(--border);border-radius:var(--radius-pill);background:transparent;color:var(--text);cursor:pointer;transition:border-color .15s,background .15s}
+.review-step{display:grid;place-items:center;width:42px;height:42px;padding:0;border:1px solid var(--border);border-radius:var(--radius-pill);background:transparent;color:var(--text);cursor:pointer;transition:border-color var(--dur-hover),background var(--dur-hover)}
 .review-step:hover:not(:disabled){border-color:var(--primary);background:rgb(var(--primary-rgb) / .1)}
 .review-step:disabled{opacity:.35;cursor:default}
 .review-strip-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-1-5) var(--space-3);color:var(--text-2);font-size:var(--text-base)}
@@ -61,8 +60,8 @@
    tint with its number in the colour - green full marks, yellow part, red
    none, orange still to mark, grey not answered. The one on screen wears a
    white ring; a mark you changed, a blue line along its foot. */
-.review-dot{flex:none;display:grid;place-items:center;min-width:30px;height:30px;padding:0 var(--space-1);border:1px solid transparent;border-radius:var(--radius-sm);background:rgb(var(--white-rgb) / .06);color:var(--text-2);font:inherit;font-size:var(--text-xs);font-weight:800;cursor:pointer;transition:transform .12s,filter .12s,box-shadow .12s}
-.review-dot:hover{transform:translateY(-1px);filter:brightness(1.08)}
+.review-dot{flex:none;display:grid;place-items:center;min-width:30px;height:30px;padding:0 var(--space-1);border:1px solid transparent;border-radius:var(--radius-sm);background:rgb(var(--white-rgb) / .06);color:var(--text-2);font:inherit;font-size:var(--text-xs);font-weight:800;cursor:pointer;transition:transform var(--dur-press),filter var(--dur-press),box-shadow var(--dur-press)}
+.review-dot:hover{filter:brightness(1.08)}
 .review-dot.is-full{background:rgb(var(--mark-right-rgb) / .15);border-color:rgb(var(--mark-right-rgb) / .3);color:var(--mark-right)}
 .review-dot.is-part{background:rgb(var(--mark-part-rgb) / .14);border-color:rgb(var(--mark-part-rgb) / .3);color:var(--mark-part)}
 .review-dot.is-zero{background:rgb(var(--mark-wrong-rgb) / .15);border-color:rgb(var(--mark-wrong-rgb) / .3);color:var(--bad-soft)}
@@ -166,5 +165,13 @@
 .activity-log li:is(.is-exit,.is-flag,.is-lock){--kind:rgb(var(--mark-wrong-rgb) / .14);--kind-ink:var(--bad-soft);background:none;box-shadow:inset 3px 0 0 var(--mark-wrong)}
 .activity-log li:is(.is-offline,.is-late,.is-restart){--kind:rgb(var(--mark-pending-rgb) / .14);--kind-ink:var(--mark-pending);background:none;box-shadow:inset 3px 0 0 var(--mark-pending)}
 .activity-log li:is(.is-start,.is-submit,.is-exit,.is-flag,.is-lock,.is-offline,.is-late,.is-restart) .activity-kind{color:var(--kind-ink)}
+/* Where they were: blue, or red down the edge when refused, away, missing or looking faked. */
+.activity-log li.is-location{--kind:rgb(var(--primary-rgb) / .14);--kind-ink:var(--primary-text)}
+.activity-log li.is-location.is-alert{--kind:rgb(var(--mark-wrong-rgb) / .14);--kind-ink:var(--bad-soft);box-shadow:inset 3px 0 0 var(--mark-wrong)}
+.activity-map{display:inline-flex;align-items:center;gap:var(--space-1);margin-top:var(--space-1);padding:var(--space-0-5) 0;border-radius:var(--radius-sm);color:var(--primary-text);font-size:var(--text-xs);font-weight:650;font-variant-numeric:tabular-nums;text-decoration:none}
+.activity-map:hover{color:var(--text);text-decoration:underline}
+.activity-map:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.activity-map:active{color:var(--text-soft)}
+.activity-map svg{flex:none}
 /* An answer that arrived late: the log's orange. */
 .notice.review-late{border-color:rgb(var(--mark-pending-rgb) / .45);background:rgb(var(--mark-pending-rgb) / .08);color:var(--medal-bronze)}

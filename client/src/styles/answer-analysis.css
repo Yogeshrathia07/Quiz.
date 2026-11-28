@@ -1,16 +1,12 @@
-/* Answer analysis: the question picked at the top; the question and its options
-   to tick on the left; the students on the right, under Correct / Incorrect / All.
-   Wider than a phone it fits the window (the Analysis tab's --ov-fit) and each
-   side scrolls on its own. */
+/* Answer analysis: the students on the left, under their count, tools and search;
+   the question picked and its options to tick on the right, under Correct /
+   Incorrect / All. In the page the question comes first (what a screen reader
+   meets first, and a phone shows first); side by side the students are put on
+   the left. Wider than a phone it fits the window (the Analysis tab's --ov-fit)
+   and each side scrolls on its own. */
 .answer-analysis{display:flex;flex-direction:column;gap:var(--space-3);min-width:0;min-height:0}
 
-/* Keep the new view discoverable beside Questions when the other views use
-   compact icon buttons. Retain the existing toolbar layout and colours. */
-@media(max-width:1199px){
-  .an .an-filters .an-views button[aria-label="Answer analysis"]{flex:2 1 auto;width:auto;gap:var(--space-1);padding-inline:var(--space-2)}
-  .an .an-filters .an-views button[aria-label="Answer analysis"] .an-word{display:inline;font-size:var(--text-sm)}
-  .an .an-filters .an-views button[aria-label="Answer analysis"] svg{display:none}
-}
+/* Its button in the view switch: view-switch.css (the open view shows its name, the others their icons). */
 
 .aa-arrow{display:grid;flex:none;place-items:center;width:32px;min-width:32px;height:32px;padding:0;border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text-soft);cursor:pointer}
 .aa-arrow:hover:not(:disabled){border-color:var(--primary);background:var(--bg-hover);color:var(--text)}
@@ -80,25 +76,28 @@
 
 /* Right: the students. */
 .aa-students{display:flex;flex-direction:column;overflow:hidden}
-.aa-link{display:inline-flex;flex:none;align-items:center;justify-content:center;gap:var(--space-1-5);min-height:32px;padding:0 var(--space-3);border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--secondary-fill);color:var(--text);font:inherit;font-size:var(--text-sm);font-weight:650;cursor:pointer}
+.aa-link{display:inline-flex;flex:none;align-items:center;justify-content:center;gap:var(--space-1-5);height:var(--aa-tool-height);min-height:var(--aa-tool-height);padding:0 var(--space-3);border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--secondary-fill);color:var(--text);font:inherit;font-size:var(--text-sm);font-weight:650;cursor:pointer}
 .aa-link:hover:not(:disabled){background:var(--secondary-fill-hover)}
 .aa-link:active:not(:disabled){background:var(--bg-input)}
 .aa-link:disabled{opacity:.45;cursor:default}
-.aa-summary{display:flex;flex:none;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2) var(--space-3);padding:var(--space-2-5) var(--space-4);border-bottom:1px solid var(--border)}
-.aa-summary>p{flex:1 1 220px;min-width:0;margin:0;color:var(--text-muted);font-size:var(--text-sm);overflow-wrap:anywhere}
+.aa-summary{--aa-tool-height:36px;display:flex;flex:none;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2) var(--space-3);padding:var(--space-2-5) var(--space-4);border-bottom:1px solid var(--border)}
+/* The count beside its tools on one line while they fit (the search is in the Analysis toolbar). */
+.aa-summary>p{flex:1 1 150px;min-width:0;margin:0;color:var(--text-muted);font-size:var(--text-sm);overflow-wrap:anywhere}
 .aa-summary strong{color:var(--text);font-weight:750}
 .aa-tools{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
 /* The Sort & filter menu, small to sit in the line. */
-.aa-tools .button.filter-trigger{min-width:0;max-width:180px;height:32px;min-height:32px;padding:0 var(--space-3);border-radius:var(--radius-pill);font-size:var(--text-xs)}
+.aa-tools .button.filter-trigger{min-width:0;max-width:180px;height:var(--aa-tool-height);min-height:var(--aa-tool-height);padding:0 var(--space-3);border-radius:var(--radius-pill);font-size:var(--text-xs)}
 /* Score: a small switch - grey off, blue on. */
-.aa-toggle{display:inline-flex;align-items:center;gap:var(--space-1-5);min-height:32px;padding:0 var(--space-2);border:0;border-radius:var(--radius-pill);background:transparent;color:var(--text-muted);font:inherit;font-size:var(--text-xs);font-weight:650;cursor:pointer}
-.aa-toggle:hover{background:var(--bg-hover);color:var(--text)}
+/* Score: a pill like the tools beside it, its switch inside - grey and to the left when off, blue with the
+   knob to the right when on (the pill's edge turns blue too). */
+.aa-toggle{display:inline-flex;flex:none;align-items:center;gap:var(--space-2);height:var(--aa-tool-height);padding:0 var(--space-3) 0 var(--space-2);border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--secondary-fill);color:var(--text);font:inherit;font-size:var(--text-xs);font-weight:700;cursor:pointer;transition:border-color var(--dur-hover),background-color var(--dur-hover)}
+.aa-toggle:hover{border-color:var(--border-strong);background:var(--secondary-fill-hover)}
 .aa-toggle:active{background:var(--bg-input)}
-.aa-toggle[aria-checked="true"]{color:var(--primary-text)}
-.aa-toggle-track{position:relative;flex:none;width:26px;height:14px;border-radius:var(--radius-pill);background:var(--secondary-fill-hover);transition:background-color .15s}
-.aa-toggle-track::after{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:var(--text-soft);transition:transform .15s}
-.aa-toggle[aria-checked="true"] .aa-toggle-track{background:var(--primary)}
-.aa-toggle[aria-checked="true"] .aa-toggle-track::after{background:var(--text);transform:translateX(12px)}
+.aa-toggle[aria-checked="true"]{border-color:var(--primary)}
+.aa-toggle-track{position:relative;flex:none;width:30px;height:18px;border:1px solid var(--grip);border-radius:var(--radius-pill);background:var(--bg-page);transition:background-color var(--dur-hover),border-color var(--dur-hover)}
+.aa-toggle-track::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:var(--radius-pill);background:var(--text-soft);transition:transform var(--dur-hover),background-color var(--dur-hover)}
+.aa-toggle[aria-checked="true"] .aa-toggle-track{border-color:var(--primary-fill);background:var(--primary-fill)}
+.aa-toggle[aria-checked="true"] .aa-toggle-track::after{background:var(--white);transform:translateX(12px)}
 @media (prefers-reduced-motion:reduce){.aa-toggle-track,.aa-toggle-track::after{transition:none}}
 .aa-others{display:flex;flex:none;flex-wrap:wrap;gap:var(--space-1-5);padding:var(--space-2) var(--space-4);border-bottom:1px solid var(--border)}
 .aa-other{display:inline-flex;align-items:center;gap:var(--space-1);max-width:100%;padding-left:var(--space-2-5);border:1px solid var(--border);border-radius:var(--radius-pill);color:var(--text-soft);font-size:var(--text-xs)}
@@ -161,6 +160,8 @@
 /* Side by side, one window tall: each half scrolls on its own. */
 @media(min-width:761px){
   .an-view.is-answers{grid-template-rows:auto minmax(0,1fr)}
+  /* The students on the left, the question on the right. */
+  .aa-body>.aa-students{order:-1}
   .aa-qlist{overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 }
 @media(min-width:761px) and (max-width:1000px){
@@ -189,9 +190,7 @@
 @media(pointer:coarse){
   .aa-arrow{width:40px;min-width:40px;height:40px}
   .aa-icon{width:44px;min-width:44px;height:44px}
-  .aa-link{min-height:44px}
-  .aa-toggle{min-height:36px}
-  .aa-tools .button.filter-trigger{height:36px;min-height:36px}
+  .aa-summary{--aa-tool-height:40px}
   .aa-seg button{min-height:32px}
   .aa-other>button{width:40px;height:40px}
 }
@@ -199,5 +198,6 @@
 @media(orientation:landscape) and (max-height:600px) and (min-width:600px){
   .answer-analysis{gap:var(--space-2)}
   .aa-body{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--space-2)}
+  .aa-body>.aa-students{order:-1}
   .aa-qlist{overflow:auto;overscroll-behavior:contain}
 }

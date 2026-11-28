@@ -26,6 +26,8 @@ export const wholeClassPath = (code, af = '') => dashboardPath(code, { section: 
 export const overviewPath = (code) => `${testPath(code)}/overview`;
 /** The Analysis tab: every submitted paper against every question. */
 export const matrixPath = (code) => `${testPath(code)}/matrix`;
+/** The Analysis tab's Feedback: what each student said after handing in. */
+export const feedbackPath = (code) => `${testPath(code)}/feedback`;
 
 /** One student's record on a test: `/analysis` for the log and readings, `/record.xlsx` to download. */
 export const recordPath = (code, registrationId) => `${testPath(code)}/registrations/${encodeURIComponent(registrationId)}`;

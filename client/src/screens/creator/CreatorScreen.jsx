@@ -17,9 +17,9 @@ import { QuestionMixPicker } from '../../components/QuestionMixPicker.jsx';
 import { TestWindowFields, estimateMinutes, scheduleProblem, scheduleSummary, suggestedEndsAt } from '../../components/TestWindowFields.jsx';
 import { nowValue } from '../../components/DateTimeField.jsx';
 import { VenueFields } from '../../components/VenueFields.jsx';
-import { InfoTip } from '../../components/InfoTip.jsx';
+import { HoverText } from '../../components/useHoverHint.jsx';
 import { ConfirmDialog } from '../../components/ConfirmDialog.jsx';
-import { ChoiceCards, DEVICE_OPTIONS, IntegrityFields, MARKS_OPTIONS, SwitchRow } from '../../components/FormControls.jsx';
+import { ChoiceCards, DEVICE_OPTIONS, IntegrityFields, LAYOUT_OPTIONS, MARKS_OPTIONS, OptionNotes, SwitchRow, leavingLine } from '../../components/FormControls.jsx';
 import { normalizeImport } from './import-quiz.js';
 import { PasteJsonModal } from './PasteJsonModal.jsx';
 import { CreatorGlance, CreatorPanel, CreatorSection, CreatorToggles } from './CreatorPanel.jsx';
@@ -536,12 +536,13 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
           <CreatorToggles open={openPanel} onToggle={toggle}/>
           {started && (
             <p className="notice editing-note">
-              <span>This test has started — you choose who your changes reach when you save.</span>
-              <InfoTip label="What can still change">
-                Questions, answer keys, marks and most settings can still change, and so can Next - and on a paper with no timer, going back can be turned on.
-                The start time, the timer on each question, how questions are picked and shuffling are fixed; change the end time with
-                Extend time on the dashboard.
-              </InfoTip>
+              <span>
+                <HoverText info={<>
+                  Questions, answer keys, marks and most settings can still change, and so can Next - and on a paper with no timer, going back can be turned on.
+                  The start time, the timer on each question, how questions are picked and shuffling are fixed; change the end time with
+                  Extend time on the dashboard.
+                </>}>This test has started — you choose who your changes reach when you save.</HoverText>
+              </span>
             </p>
           )}
           {draft.restoredAt && (
@@ -582,16 +583,14 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
 
         <form id="creator-form" className="creator-form" ref={panels} aria-label="Quiz details and settings" noValidate onSubmit={create}>
           <div className="creator-panels">
-            <CreatorPanel id="overview" summary="Give your quiz a name and review its setup." open={openPanel === 'overview'}>
+            {/* Each part shows its name and its controls; how a part, a heading or a setting works shows when its words are pointed at. */}
+            <CreatorPanel id="overview" open={openPanel === 'overview'} info={<>
+              Open Questions, Schedule, Question settings or Rules to edit that part, then press {editing ? 'Save changes' : 'Create quiz'}.
+              {!editing && ' Import questions accepts a file or pasted JSON; its menu includes a template.'}
+            </>}>
               <div className="creator-top-fields">
                 <div className="creator-field">
-                  <span className="field-label-row">
-                    <label className="field-label" htmlFor="test-title">Title</label>
-                    <InfoTip label="About creating a quiz">
-                      Open Questions, Schedule, Question settings or Rules to edit that part, then press {editing ? 'Save changes' : 'Create quiz'}.
-                      {!editing && ' Import questions accepts a file or pasted JSON; its menu includes a template.'}
-                    </InfoTip>
-                  </span>
+                  <label className="field-label" htmlFor="test-title">Title</label>
                   <input
                     id="test-title" name="title" className="text-input" required maxLength="120" placeholder="e.g. Data Structures Quiz"
                     value={details.title} onChange={(event) => detail('title', event.target.value)}
@@ -606,55 +605,56 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
               <CreatorGlance summaries={summaries} onOpen={toggle}/>
             </CreatorPanel>
 
-            <CreatorPanel id="questions" summary={summaries.questions} open={openPanel === 'questions'}>
-              <p className="help creator-panel-hint">Tap a question to write or change it. Write as many as you like: Question settings decides how many each student gets.</p>
+            <CreatorPanel id="questions" open={openPanel === 'questions'}
+              info="Tap a question to write or change it. Write as many as you like: Question settings decides how many each student gets.">
               <QuestionTable questions={questions} active={openPanel === 'questions'} openIndex={openQuestion} onOpen={setOpenQuestion} onChange={updateQuestion} onRemove={removeQuestion}
                 onAdd={addQuestion} typeMarks={details.typeMarks}/>
             </CreatorPanel>
 
-            <CreatorPanel id="schedule" summary={summaries.schedule} open={openPanel === 'schedule'}>
+            <CreatorPanel id="schedule" open={openPanel === 'schedule'}>
               {started ? <p className="creator-when-line">{runningLine(editing.test)}</p> : (
                 <div className="form-grid">
-                  <CreatorSection title="When it starts and ends" hint="Start it yourself or at a set time; it ends by itself, or when you close it. Every paper still open is handed in at the end."/>
                   <TestWindowFields values={details} estimatedSeconds={estimatedSeconds} onChange={windowField} idPrefix="create"/>
                 </div>
               )}
             </CreatorPanel>
 
-            <CreatorPanel id="settings" summary={summaries.settings} open={openPanel === 'settings'}>
+            {/* A heading, then its controls: no label that only repeats the heading. */}
+            <CreatorPanel id="settings" open={openPanel === 'settings'}>
               <div className="form-grid">
-                <CreatorSection title="Questions each student gets" hint="All of them, or a few each from a bigger bank - and in what order."/>
+                <CreatorSection title="Questions each student gets" info={<>
+                  Each student gets {mixTotal(mix)} of the {plural(questions.length, 'question')} in the bank: set how many of each type below.
+                  Take fewer than the bank holds and students get different papers.{started && ' A change reaches only papers started from now.'}
+                </>}/>
                 <div className="form-wide">
-                  <span className="field-label">Questions per student</span>
                   <QuestionMixPicker pool={pool} mix={mix} onChange={setMix} idPrefix="create-mix"/>
-                  <p className="help">
-                    {mixTotal(mix)} of {plural(questions.length, 'question')} per student.
-                    {started && ' Changes reach only papers started from now.'}
-                  </p>
                 </div>
                 {!started && (
                   <div className="form-wide switch-list">
                     <SwitchRow checked={details.shuffleQuestions} onChange={(value) => detail('shuffleQuestions', value)}
-                      title="Shuffle question order" hint="Each student gets the questions in a different order."/>
+                      title="Shuffle question order" description="Each student gets the questions in a different order."/>
                   </div>
                 )}
                 {!started && <QuestionDrawField value={details.questionDraw} onChange={(value) => detail('questionDraw', value)} pool={pool} mix={mix} idPrefix="create"/>}
 
-                <CreatorSection title="Marks" hint="What a right answer earns, and when students see their marks."/>
+                <CreatorSection title="Marks" info={<>
+                  What a right answer earns, for each type of question. A choice question earns all of its marks or none; a short
+                  answer can be given part of them when you mark it. One question can be worth something else - set it in its editor.
+                </>}/>
                 <QuestionMarksFields values={details} onChange={typeDefault} idPrefix="create"/>
                 <div className="form-wide">
                   <ChoiceCards label="Students see their marks" idPrefix="create-marks" value={details.resultReleaseMode}
-                    onChange={(value) => detail('resultReleaseMode', value)} options={MARKS_OPTIONS} hint/>
+                    onChange={(value) => detail('resultReleaseMode', value)} options={MARKS_OPTIONS}/>
                 </div>
 
-                <CreatorSection title="Moving through the paper" hint="One page or one question at a time - and then going back, moving on early and a timer on each question."/>
+                <CreatorSection title="Moving through the paper" info={<OptionNotes options={LAYOUT_OPTIONS} value={oneAtATime ? 'one' : 'all'}/>}/>
                 <QuestionFlowFields values={details} onChange={changeDetails} idPrefix="create" estimatedSeconds={timedSeconds} timers={timers} started={started}/>
               </div>
             </CreatorPanel>
 
-            <CreatorPanel id="rules" summary={summaries.rules} open={openPanel === 'rules'}>
+            <CreatorPanel id="rules" open={openPanel === 'rules'}>
               <div className="form-grid">
-                <CreatorSection title="Who can take it" hint="On which devices and in which window, who may join, and from where."/>
+                <CreatorSection title="Who can take it" info="On which devices and in which window, who may join, and from where."/>
                 <div className="form-wide">
                   <ChoiceCards
                     label="Devices"
@@ -663,16 +663,15 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
                     onChange={(value) => detail('devices', value)}
                     options={DEVICE_OPTIONS}
                     more={<>Try any phone or laptop on the <a href="/?page=window-check" target="_blank" rel="noreferrer">browser check page</a>: it shows what the check decides there, and why.</>}
-                    hint
                   />
                 </div>
                 <div className="form-wide switch-list">
                   <SwitchRow checked={details.requirePrivateWindow} onChange={(value) => detail('requirePrivateWindow', value)}
-                    title="Private (Incognito) window only" hint="Students open the test in a private window, where browser extensions are off."/>
+                    title="Private (Incognito) window only" description="Students open the test in a private window, where browser extensions are off."/>
                   <SwitchRow checked={details.allowGuests} onChange={(value) => detail('allowGuests', value)}
-                    title="Allow guests" hint="People without a college account can join with just their name. Leave off for graded exams."/>
+                    title="Allow guests" description="People without a college account can join with just their name. Leave off for graded exams."/>
                   <SwitchRow checked={details.locationRequired} onChange={(value) => detail('locationRequired', value)}
-                    title="Venue" hint="Students must be at the venue, by their device's location, to begin - and to carry on."/>
+                    title="Venue" description="Students must be at the venue, by their device's location, to begin - and to carry on."/>
                 </div>
                 {details.locationRequired && (
                   <div className="form-wide dependent-fields">
@@ -680,7 +679,9 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
                   </div>
                 )}
 
-                <CreatorSection title="Leaving the test" hint="Switching to another app or tab, or leaving fullscreen. Every exit is recorded, whatever you choose here."/>
+                <CreatorSection title="Leaving the test" info={<>
+                  Switching to another app or tab, or leaving fullscreen. Every exit is recorded, whatever you choose here. {leavingLine(details)}
+                </>}/>
                 <IntegrityFields values={details} onChange={detail} idPrefix="create"/>
               </div>
             </CreatorPanel>

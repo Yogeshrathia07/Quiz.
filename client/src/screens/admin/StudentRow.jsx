@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, Circle, CircleCheck, Clock, Copy, Download, FileCheck2, Hourglass, IdCard, PenLine, Laptop, Lock, MapPin, MapPinOff, MonitorSmartphone, MoreVertical, Pause, Play, Repeat2, RotateCcw, Send, ShieldAlert, Smartphone, Tablet, Undo2, UserCheck, UserRound, UserX, WifiOff } from 'lucide-react';
+import { AlertTriangle, Check, Circle, CircleCheck, Clock, Copy, Download, ExternalLink, FileCheck2, Hourglass, IdCard, PenLine, Laptop, Lock, MapPin, MapPinOff, MonitorSmartphone, MoreVertical, Pause, Play, Repeat2, RotateCcw, Send, ShieldAlert, Smartphone, Tablet, Undo2, UserCheck, UserRound, UserX, WifiOff } from 'lucide-react';
 import { prefetch, useCached } from '../../lib/cache.js';
 import { recordPath as recordAddress } from '../../lib/dashboard-paths.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.jsx';
@@ -226,17 +226,46 @@ const READING = {
   outOfRange: { word: 'Away', tone: 'bad' },
   inconclusive: { word: 'Unsure', tone: 'muted' }
 };
-const TAKEN_WHEN = { start: 'at Begin', timer: 'regular check', question: 'changed question', manual: 'checked again', blocked: 'while shut out', submit: 'at Submit' };
+const TAKEN_WHEN = { begin: 'tried to begin', start: 'at Begin', timer: 'regular check', question: 'changed question', manual: 'checked again', blocked: 'while shut out', submit: 'at Submit' };
+/** What a try at Begin came to (domain/location-log.js): let in, or refused and why. */
+const BEGIN_RESULT = {
+  allowed: { word: 'Let in', tone: 'ok' },
+  excepted: { word: 'Let in by exception', tone: 'muted' },
+  outside: { word: 'Refused: outside', tone: 'bad' },
+  imprecise: { word: 'Refused: approximate', tone: 'bad' }
+};
+const NO_LOCATION = {
+  denied: 'location permission refused', inapp: 'opened inside another app', unavailable: 'device could not find its location',
+  timeout: 'location took too long', insecure: 'page not on a secure connection', unsupported: 'browser cannot share location'
+};
+const readingStatus = (reading) => (reading.source === 'begin'
+  ? BEGIN_RESULT[reading.result] || { word: 'Refused: no location', tone: 'bad' }
+  : READING[reading.status] || READING.inconclusive);
 const readingClock = (value) => new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(value));
+const mapHref = (reading) => `https://www.google.com/maps?q=${reading.latitude},${reading.longitude}`;
+
+/** The Location part's first line: how many checks, and how many want a look. */
+function readingsSummary(readings) {
+  const refused = readings.filter((reading) => reading.source === 'begin' && !['allowed', 'excepted'].includes(reading.result)).length;
+  const flagged = readings.filter((reading) => (reading.flags || []).length > 0).length;
+  return [
+    `${readings.length} check${readings.length === 1 ? '' : 's'}`,
+    refused && `${refused} refused at Begin`,
+    flagged && `${flagged} flagged`,
+    readings.length > 1 && 'newest first'
+  ].filter(Boolean).join(' · ');
+}
 
 /**
- * Every location reading taken while their paper was open, newest first:
- * the coordinates (a tap copies them), and what the check made of it.
+ * Where they were, newest first: each try at Begin (refused ones too - from
+ * where they tried to get in) and each reading while their paper was open.
+ * The coordinates (a tap copies them), a map, what the check made of it, and
+ * anything that looks like a faked location.
  */
 function LocationReadings({ readings }) {
   const [copied, setCopied] = useState(null);
   const [problem, setProblem] = useState('');
-  if (!readings.length) return <p className="help">No readings yet. One is kept at Begin, at each question change and about once a minute.</p>;
+  if (!readings.length) return <p className="help">No checks yet. One is kept at each try to begin, at each question change and about once a minute.</p>;
   const copy = async (text, key) => {
     try {
       await copyText(text);
@@ -249,13 +278,14 @@ function LocationReadings({ readings }) {
     <>
       {problem && <p className="help" role="alert">{problem}</p>}
       <ol className="loc-list">
-        {[...readings].reverse().map((reading) => {
-          const key = `${reading.at}-${reading.trigger}`;
+        {[...readings].reverse().map((reading, index) => {
+          const key = `${reading.at}-${reading.trigger}-${index}`;
           const known = reading.latitude !== null && reading.longitude !== null;
           const text = known ? `${reading.latitude.toFixed(6)}, ${reading.longitude.toFixed(6)}` : '';
-          const status = READING[reading.status] || READING.inconclusive;
+          const status = readingStatus(reading);
+          const flags = reading.flags || [];
           return (
-            <li key={key} className={`loc-row is-${status.tone}`}>
+            <li key={key} className={`loc-row is-${status.tone}${flags.length ? ' is-flagged' : ''}`}>
               <time title={dateTime(reading.at)}>{readingClock(reading.at)}</time>
               {known ? (
                 <button type="button" className="loc-coords" onClick={() => copy(text, key)} title="Copy latitude, longitude" aria-label={`Copy ${text}`}>
@@ -266,10 +296,26 @@ function LocationReadings({ readings }) {
               ) : <span className="loc-none">No reading</span>}
               <span className="loc-meta">
                 <span className="loc-status">{status.word}</span>
+                {reading.source === 'begin' && !known && NO_LOCATION[reading.result] ? ` · ${NO_LOCATION[reading.result]}` : ''}
                 {reading.distanceMeters !== null ? ` · ${reading.distanceMeters} m from venue` : ''}
                 {reading.accuracyMeters !== null ? ` · ±${reading.accuracyMeters} m` : ''}
                 {TAKEN_WHEN[reading.trigger] ? ` · ${TAKEN_WHEN[reading.trigger]}` : ''}
+                {known && (
+                  <>
+                    {' · '}
+                    <a className="loc-map" href={mapHref(reading)} target="_blank" rel="noopener noreferrer">
+                      Map<ExternalLink size={12} aria-hidden="true"/><span className="sr-only"> of {text} (new tab)</span>
+                    </a>
+                  </>
+                )}
               </span>
+              {flags.length > 0 && (
+                <span className="loc-flags">
+                  {flags.map((flag) => (
+                    <span key={flag.id}><AlertTriangle size={13} aria-hidden="true"/>{flag.text}</span>
+                  ))}
+                </span>
+              )}
             </li>
           );
         })}
@@ -301,7 +347,7 @@ function StudentPanel({ test, registration, brief, summary, venue, device, hasDe
   ].filter(Boolean);
   const choose = (id) => setPart((current) => (current === id ? null : id));
   const open = parts.find(([id]) => id === part);
-  const entries = record?.integrity?.activity || [];
+  const entries = record?.activity || [];
   const readings = record?.locationTrail || [];
   const waiting = problem ? '' : 'Loading…';
   return (
@@ -336,7 +382,7 @@ function StudentPanel({ test, registration, brief, summary, venue, device, hasDe
             <div className="student-log">
               <dl className="detail-grid">{venue}</dl>
               <PartHead test={test} registration={registration}
-                text={record ? `${readings.length} reading${readings.length === 1 ? '' : 's'}${readings.length > 1 ? ' · newest first' : ''}` : waiting}/>
+                text={record ? readingsSummary(readings) : waiting}/>
               {problem && <p className="help" role="alert">{problem}</p>}
               {record && <LocationReadings readings={readings}/>}
             </div>
@@ -412,6 +458,47 @@ function deviceSign(test, registration) {
 }
 
 /** The admission decision: who is allowed to sit this test. */
+const afterClose = (test, registration) => Boolean(test.isClosed && test.closedAt && registration.decidedAt)
+  && Date.parse(registration.decidedAt) > Date.parse(test.closedAt);
+
+/** Approving someone once the test is closed lets them in to nothing: said first. */
+const approveQuestion = (test, registration) => (test.isClosed
+  ? `This test is closed, so ${registration.name} cannot begin even once approved. To let them sit it, use More → Resume test, then approve them. Approve anyway?`
+  : undefined);
+
+/**
+ * How a student got in, one line each: when they asked, when they were seen
+ * waiting on the page, when (and how) they were let in or turned away, and -
+ * let in with no paper - that they never began. What settles "I was there but
+ * could not start".
+ */
+function joiningDetails(test, registration) {
+  const lines = [];
+  if (registration.requestedAt) lines.push(['Asked to join', shortDateTime(registration.requestedAt)]);
+  if (registration.waitingFirstAt) {
+    const first = Date.parse(registration.waitingFirstAt);
+    const last = Date.parse(registration.waitingLastAt || registration.waitingFirstAt);
+    lines.push(['Waited on the page', last - first >= 60_000
+      ? `${clockTime(registration.waitingFirstAt)} to ${clockTime(registration.waitingLastAt)} (${durationLabel(Math.floor((last - first) / 60_000) * 60)})`
+      : `seen at ${clockTime(registration.waitingFirstAt)}`]);
+  }
+  if (registration.decidedAt && registration.status !== 'pending') {
+    const late = registration.status === 'approved' && test.startedAt && registration.requestedAt
+      && Date.parse(registration.requestedAt) < Date.parse(test.startedAt)
+      && Date.parse(registration.decidedAt) - Date.parse(test.startedAt) >= 60_000
+      ? ` · ${durationLabel(Math.floor((Date.parse(registration.decidedAt) - Date.parse(test.startedAt)) / 60_000) * 60)} after the start`
+      : '';
+    lines.push([registration.status === 'rejected' ? 'Rejected' : 'Approved', [
+      shortDateTime(registration.decidedAt),
+      registration.autoApproved ? ' · automatically' : '',
+      afterClose(test, registration) ? ' · after the test had closed, so they could not begin' : late
+    ].join('')]);
+  }
+  if (registration.status === 'approved' && !registration.attemptStatus && (test.isStarted || test.isClosed)) {
+    lines.push(['Paper', test.isClosed ? 'Never began' : 'Not begun yet']);
+  }
+  return lines;
+}
 /**
  * What one student's row and window both show, worked out once: where they
  * stand (states and their signs), the buttons and menu for them, and the
@@ -450,6 +537,9 @@ function studentParts({ test, registration, act, openSapId, openReopen, isBusy }
     test.locationRequired && venue === 'exception' && <Issue key="exception" icon={MapPin} label={venueText(registration)}/>,
     test.locationRequired && venue === 'not_checked' && registration.locationProblem && (
       <Issue key="location-problem" icon={MapPinOff} tone="danger" label={`${locationProblemText(registration.locationProblem)}. To let them in: ⋮ → Allow location exception.`}/>
+    ),
+    registration.status === 'approved' && !registration.attemptStatus && afterClose(test, registration) && (
+      <Issue key="late-approval" icon={Hourglass} tone="danger" label="Approved after the test had closed, so they could not begin"/>
     )
   ].filter(Boolean);
 
@@ -479,7 +569,7 @@ function studentParts({ test, registration, act, openSapId, openReopen, isBusy }
     )}
     {pending && (
       <>
-        <button className="button button-primary button-small" disabled={isBusy} onClick={() => act(`${path}/approve`)}>Approve</button>
+        <button className="button button-primary button-small" disabled={isBusy} onClick={() => act(`${path}/approve`, approveQuestion(test, registration))}>Approve</button>
         <button className="button button-reject button-small" disabled={isBusy} onClick={() => act(`${path}/reject`)}>Reject</button>
       </>
     )}
@@ -489,7 +579,7 @@ function studentParts({ test, registration, act, openSapId, openReopen, isBusy }
       label={<MoreVertical size={16} aria-label={`More for ${registration.name}`}/>}
       items={[
         !isFaculty(registration) && { label: 'Edit SAP ID', icon: IdCard, onSelect: () => openSapId(registration) },
-        registration.status === 'rejected' && { label: 'Approve', icon: UserCheck, tone: 'ok', onSelect: () => act(`${path}/approve`) },
+        registration.status === 'rejected' && { label: 'Approve', icon: UserCheck, tone: 'ok', onSelect: () => act(`${path}/approve`, approveQuestion(test, registration)) },
         test.locationRequired && {
           label: registration.locationOverride ? 'Remove location exception' : 'Allow location exception',
           icon: registration.locationOverride ? MapPinOff : MapPin,
@@ -548,7 +638,7 @@ function studentParts({ test, registration, act, openSapId, openReopen, isBusy }
       ].filter(Boolean),
       hasDevice: Boolean(device || registration.windowCheck || registration.deviceSwitches > 0),
       summary: <>
-        {registration.decidedAt && <Detail label={registration.status === 'rejected' ? 'Rejected' : 'Approved'}>{shortDateTime(registration.decidedAt)}</Detail>}
+        {joiningDetails(test, registration).map(([label, text]) => <Detail key={label} label={label}>{text}</Detail>)}
         {guest && registration.exitedAt && <Detail label="Left">{shortDateTime(registration.exitedAt)}</Detail>}
         {submitted && registration.startedAt && <Detail label="Started">{shortDateTime(registration.startedAt)}</Detail>}
         {writing && registration.isPaused && <Detail label="Paused since">{shortDateTime(registration.pausedAt)} — their time is stopped</Detail>}

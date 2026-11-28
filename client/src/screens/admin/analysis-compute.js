@@ -159,6 +159,27 @@ const SORTS = {
   time: (a, b) => (a.student.seconds ?? Infinity) - (b.student.seconds ?? Infinity)
 };
 
+/** Whether a student is the one searched for: part of the name (any case) or of the SAP ID. Nothing typed: everyone. */
+export function studentMatches(student, query) {
+  const text = String(query || '').trim().toLowerCase();
+  return !text || String(student.name || '').toLowerCase().includes(text) || String(student.sapId || '').toLowerCase().includes(text);
+}
+
+const QUESTION_TYPES = { mcq: 'mcq', msq: 'msq', short: 'short' };
+/**
+ * Whether a question is the one searched for. "5", "q5" or "Q 5": question 5
+ * exactly. Anything else: every word typed is in the question (any case), or
+ * names its type (mcq, msq, short). Nothing typed: every question.
+ */
+export function questionMatches(question, query) {
+  const text = String(query || '').trim().toLowerCase();
+  if (!text) return true;
+  const number = text.match(/^q?\s*(\d+)$/);
+  if (number) return Number(number[1]) === Number(question.number);
+  const prompt = String(question.prompt || '').toLowerCase();
+  return text.split(/\s+/).every((word) => prompt.includes(word) || QUESTION_TYPES[word] === question.type);
+}
+
 /** Whether a fully marked paper falls in a bar of the marks chart (in marks, or in %). */
 const valueIn = (row, unit) => (unit === 'marks' ? row.secured : row.percent);
 export const inBar = (row, bar) => {
@@ -184,13 +205,17 @@ export const inBar = (row, bar) => {
  *                 marking: ['done' | 'pending'], flags: ['left' | 'locked' |
  *                 'copy' | 'none'], bin (a bar by its place), bar (a bar
  *                 by its range: { unit, from, to, last }), bands (score band
- *                 ids, 'pending' among them) }. Within one list any one will
- *                 do; together they narrow.
+ *                 ids, 'pending' among them), excluded (the ids of students
+ *                 unticked in the Students picker) }. Within one list any one
+ *                 will do; together they narrow.
  *                 Every figure is then for that group; ranks stay the class's.
  *                 The score bands and the bars are the exception, each for its
  *                 own pick: the bands leave out only the band picked, the bars
  *                 only the bar picked - so a picked band or bar is shown among
- *                 the rest, not alone.
+ *                 the rest, not alone. Students unticked stay in the bands and
+ *                 the bars too: each band and bar counts everyone, and `lit`
+ *                 (on a band; for the bars, histogram.lit by place) how many of
+ *                 them are ticked, so the ticked group is seen against the class.
  *  sort         - { key: 'rank' | 'name' | 'total' | 'time' | column index, dir: 'asc' | 'desc' }
  */
 export function compute(matrix, { selected, bins = 10, lo = 0, hi = 100, byMarks = false, maxBars = null, filters = {}, sort = { key: 'rank', dir: 'asc' } } = {}) {
@@ -227,7 +252,9 @@ export function compute(matrix, { selected, bins = 10, lo = 0, hi = 100, byMarks
   }));
 
   // The group every figure describes.
-  const search = String(filters.search || '').trim().toLowerCase();
+  const search = String(filters.search || '').trim();
+  const excluded = new Set([...(filters.excluded || [])].map(String));
+  const isTicked = (row) => !excluded.has(String(row.student.id));
   const flags = new Set(filters.flags || []);
   const marking = new Set(filters.marking || []);
   const range = rangeOf(filters.range);
@@ -246,7 +273,7 @@ export function compute(matrix, { selected, bins = 10, lo = 0, hi = 100, byMarks
   // a genuinely empty cohort; null/undefined means no answer restriction.
   const studentIds = filters.studentIds == null ? null : new Set([...filters.studentIds].map(String));
   const others = rows.filter((row) => (!studentIds || studentIds.has(String(row.student.id)))
-    && (!search || row.student.name.toLowerCase().includes(search) || String(row.student.sapId || '').includes(search))
+    && (!search || studentMatches(row.student, search))
     && (!range || inRange(row, range))
     && (!marksSpan || (row.counted && row.secured >= marksSpan.from - EPSILON && row.secured <= marksSpan.to + EPSILON))
     && (!rankSpan || (row.rank !== null && row.rank >= rankSpan.from && row.rank <= rankSpan.to))
@@ -254,7 +281,7 @@ export function compute(matrix, { selected, bins = 10, lo = 0, hi = 100, byMarks
     && compared(row, byMedian, classFigures.median)
     && (!marking.size || (marking.has('done') && row.counted) || (marking.has('pending') && row.band === PENDING_BAND))
     && (!flags.size || row.flags.some((flag) => flags.has(flag))));
-  const group = others.filter((row) => inBand(row) && fitsBar(row));
+  const group = others.filter((row) => isTicked(row) && inBand(row) && fitsBar(row));
   // What the score bands and the bars show: everyone else picked, their own pick aside.
   const forBands = others.filter(fitsBar);
   const forBars = others.filter(inBand);
@@ -283,18 +310,27 @@ export function compute(matrix, { selected, bins = 10, lo = 0, hi = 100, byMarks
   const bandRows = forBands.filter((row) => row.counted);
   const pendingCount = forBands.filter((row) => row.band === PENDING_BAND).length;
   const inBands = bandRows.length + pendingCount;
-  const bandList = [...BANDS.map((band) => ({ ...band, count: bandRows.filter((row) => row.band === band.id).length })), { id: PENDING_BAND, label: 'Still to mark', count: pendingCount }]
-    .map((band) => ({ ...band, share: inBands ? Math.round((band.count / inBands) * 100) : 0 }));
+  const pendingLit = forBands.filter((row) => row.band === PENDING_BAND && isTicked(row)).length;
+  const bandList = [
+    ...BANDS.map((band) => {
+      const members = bandRows.filter((row) => row.band === band.id);
+      return { ...band, count: members.length, lit: members.filter(isTicked).length };
+    }),
+    { id: PENDING_BAND, label: 'Still to mark', count: pendingCount, lit: pendingLit }
+  ].map((band) => ({ ...band, share: inBands ? Math.round((band.count / inBands) * 100) : 0 }));
 
   let outside = 0;
   const barRows = forBars.filter((row) => row.counted);
+  // How many in each bar are ticked, kept beside the bars: the bars stay as the emailed class image has them (domain/class-analysis.js).
+  const lit = histogram.map(() => 0);
+  const tally = (bin, row) => { bin.count += 1; if (isTicked(row)) lit[histogram.indexOf(bin)] += 1; };
   for (const row of barRows) {
     if (marksScale) {
-      histogram[Math.min(histogram.length - 1, Math.max(0, Math.floor((row.secured + EPSILON) / marksScale.step)))].count += 1;
+      tally(histogram[Math.min(histogram.length - 1, Math.max(0, Math.floor((row.secured + EPSILON) / marksScale.step)))], row);
       continue;
     }
     if (row.percent < low - EPSILON || row.percent > high + EPSILON) { outside += 1; continue; }
-    histogram[Math.min(count - 1, Math.max(0, Math.floor((row.percent - low) / width)))].count += 1;
+    tally(histogram[Math.min(count - 1, Math.max(0, Math.floor((row.percent - low) / width)))], row);
   }
 
   const figures = questionFigures(questions, group.map((row) => row.student), separationOf(matrix, ranked));
@@ -318,7 +354,7 @@ export function compute(matrix, { selected, bins = 10, lo = 0, hi = 100, byMarks
   }
 
   const histogramOf = {
-    bins: histogram, outside, lo: low, hi: high,
+    bins: histogram, lit, outside, lo: low, hi: high,
     unit: marksScale ? 'marks' : 'percent', step: marksScale?.step ?? width, top: marksScale?.top ?? null, fullMarks: marksScale ? fullMarks : null,
     // Fewer bars than asked for, so each is wide enough to press.
     capped: marksScale ? marksScale.capped : count < (bins ?? 10),

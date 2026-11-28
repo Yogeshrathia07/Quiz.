@@ -25,6 +25,9 @@ const ResultDetailScreen = lazyScreen(screens.resultDetail, 'ResultDetailScreen'
 const StudentScreen = lazyScreen(screens.student, 'StudentScreen');
 const AttendanceScreen = lazyScreen(screens.attendance, 'AttendanceScreen');
 const WindowCheckScreen = lazyScreen(screens.windowCheck, 'WindowCheckScreen');
+const ClassroomsScreen = lazyScreen(screens.classrooms, 'ClassroomsScreen');
+const ClassroomScreen = lazyScreen(screens.classroom, 'ClassroomScreen');
+const JoinClassroomScreen = lazyScreen(screens.classroomJoin, 'JoinClassroomScreen');
 
 /** Who is signed in, as one string: when it changes, nothing held for the last account may show. */
 const accountOf = (status) => (status?.user ? `${status.user.role}:${status.user.email || status.user.name || ''}` : '');
@@ -73,7 +76,11 @@ function currentRoute() {
     af: query.get('af') || null,
     page: query.get('page') || null,
     // One handed-in test's result, found by the account (ResultDetailScreen).
-    result: query.get('result')?.toUpperCase() || null
+    result: query.get('result')?.toUpperCase() || null,
+    // A classroom from inside, and the link one is joined with (screens/classroom). Beside
+    // ?admin= (a new quiz or attendance from a class) it only names the class, and is no page of its own.
+    classroom: (!query.get('admin') && query.get('classroom')?.toUpperCase()) || null,
+    join: query.get('join')?.toUpperCase() || null
   };
 }
 
@@ -234,9 +241,10 @@ export default function App() {
   useEffect(() => {
     document.body.dataset.area = route.test ? 'test' : 'portal';
     const titles = { attendance: 'Attendance', users: 'Users', tests: 'Quizzes', quizzes: 'Quizzes', results: 'Results', create: 'Create quiz', edit: 'Edit quiz' };
+    const classroomTitle = route.join ? 'Join a classroom' : route.classroom || route.page === 'classrooms' ? 'Classrooms' : null;
     // Faculty reach the results page as their own test attempts.
     const results = auth?.user?.role === 'student' ? 'My results' : 'My test attempts';
-    document.title = pageTitle(route.page === 'results' ? results : route.page === 'window-check' ? 'Browser check' : titles[route.admin] || (route.attend ? 'Attendance' : null));
+    document.title = pageTitle(route.page === 'results' ? results : route.page === 'window-check' ? 'Browser check' : classroomTitle || titles[route.admin] || (route.attend ? 'Attendance' : null));
   }, [route, auth?.user?.role]);
 
   const { updateAvailable, applyUpdate } = useAppUpdate();
@@ -303,6 +311,10 @@ export default function App() {
     }
     if (route.attend) return <AttendanceScreen code={route.attend} auth={auth} refreshAuth={onSignedIn} go={go} showToast={showToast}/>;
     if (route.test) return <StudentScreen code={route.test} auth={auth} refreshAuth={onSignedIn} go={go} showToast={showToast}/>;
+    // A classroom's join link opens for anyone - the class's name, then signing in to join it.
+    if (route.join) return <JoinClassroomScreen joinCode={route.join} auth={auth} onSignedIn={onSignedIn} go={go} showToast={showToast}/>;
+    if (route.classroom && auth.user && !auth.user.isGuest) return <ClassroomScreen key={route.classroom} code={route.classroom} tab={route.tab} auth={auth} go={go} showToast={showToast}/>;
+    if (route.page === 'classrooms' && auth.user && !auth.user.isGuest) return <ClassroomsScreen auth={auth} go={go} showToast={showToast}/>;
     if (route.page === 'results' && auth.user && !auth.user.isGuest) return <MyResultsScreen go={go} showToast={showToast} isStudent={auth.user.role === 'student'}/>;
     if (route.result && auth.user && !auth.user.isGuest) return <ResultDetailScreen code={route.result} go={go} showToast={showToast} isStudent={auth.user.role === 'student'}/>;
     if (route.admin && !auth.user) return <HomeScreen auth={auth} onSignedIn={onSignedIn} go={go} showToast={showToast}/>;
@@ -315,7 +327,7 @@ export default function App() {
   // The admin's quiz list and dashboard are tables and panels that earn the
   // extra width; forms and the student's paper read better kept narrow.
   // The Server offline page too: its message and its game side by side.
-  const isWideScreen = Boolean(auth?.user && !auth.user.isGuest && !route.test && !route.attend &&!['create', 'edit'].includes(route.admin))
+  const isWideScreen = Boolean(auth?.user && !auth.user.isGuest && !route.test && !route.attend && !route.join && !['create', 'edit'].includes(route.admin))
     || Boolean(serverDown && !auth);
 
   return (
@@ -323,12 +335,14 @@ export default function App() {
     <ViewerContext.Provider value={auth?.user || null}>
       <div className={`nav-progress${navigating ? ' is-active' : ''}`} aria-hidden="true"/>
       <div className={`shell${sitting ? ' is-exam' : ''}`}>
+        {/* For keyboard and screen-reader users: past the header's links, straight to the page. Shown only when focused. */}
+        {!sitting && <a className="skip-link" href="#main-content">Skip to content</a>}
         {/* A test in progress has the whole screen: no header, no way out but Submit. */}
         {/* The Server offline page stands alone: the header's links all need the server. */}
         {!sitting && !(serverDown && !auth) && (
           <SiteHeader auth={auth} route={route} go={go} onChangePassword={() => setChangingPassword(true)} onSignOut={signOut}/>
         )}
-        <main className={`main${isWideScreen ? ' main-wide' : ''}`} aria-live="polite">
+        <main id="main-content" tabIndex={-1} className={`main${isWideScreen ? ' main-wide' : ''}`} aria-live="polite">
           <ScreenBoundary route={route}>
             <Suspense fallback={<div className="empty card">Loading…</div>}>{screen}</Suspense>
           </ScreenBoundary>

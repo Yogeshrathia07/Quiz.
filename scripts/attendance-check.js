@@ -269,6 +269,48 @@ try {
   assert.equal(both.skipped.length, 1, 'someone already marked is skipped, and said so');
   assert.equal((await attendanceExportData(adminReq, tuesday.code)).absent.length, 0);
 
+  // The teacher's screen queues the people added and sends them together
+  // (client/src/screens/attendance/useMarkQueue.js): each one left out says
+  // where it was in the list and why, and someone listed twice goes in once.
+  const { session: queued } = await createAttendance(adminReq, { title: `Queue ${identifier}` });
+  createdCodes.push(queued.code);
+  const batch = await addManualMarks(adminReq, queued.code, [
+    { as: 'college', lookup: sap(3) },
+    { as: 'college', lookup: studentEmail('chen') },
+    { as: 'guest', sapId: sap(9), name: 'Queue Guest' },
+    { as: 'college', lookup: sap(5) },
+    { as: 'guest', sapId: 'not-a-sap', name: 'Bad SAP' }
+  ]);
+  assert.equal(batch.added, 2, 'Chen and the guest');
+  assert.deepEqual(batch.skipped.map((entry) => [entry.index, entry.code]), [[1, 'ALREADY_MARKED'], [3, 'NOT_REGISTERED'], [4, null]]);
+  const queuedGuest = batch.session.marks.find((mark) => mark.sapId === sap(9));
+  await setMarkStatus(adminReq, queued.code, queuedGuest.id, 'reject');
+  assert.deepEqual((await addManualMarks(adminReq, queued.code, [{ as: 'guest', sapId: sap(9), name: 'Queue Guest' }])).skipped.map((entry) => entry.code), ['REMOVED']);
+  // Dev scans between the server reading the session and writing the batch:
+  // the write does not land, the session is read again, and only Erin goes in.
+  const { Collection } = await import('mongodb');
+  const write = Collection.prototype.findOneAndUpdate;
+  let scannedMeanwhile = false;
+  Collection.prototype.findOneAndUpdate = async function scanFirst(...args) {
+    if (!scannedMeanwhile && this.collectionName === 'attendanceSessions') {
+      scannedMeanwhile = true;
+      const devMark = { id: `scan-dev-${identifier}`, email: studentEmail('dev'), name: 'Student dev', sapId: sap(4), isGuest: false, status: 'pending', round: 1, markedAt: new Date() };
+      await this.updateOne({ code: queued.code }, { $push: { marks: devMark } });
+    }
+    return write.apply(this, args);
+  };
+  let raced;
+  try {
+    raced = await addManualMarks(adminReq, queued.code, [{ as: 'college', lookup: sap(4) }, { as: 'college', lookup: sap(6) }]);
+  } finally {
+    Collection.prototype.findOneAndUpdate = write;
+  }
+  assert.ok(scannedMeanwhile);
+  assert.equal(raced.added, 1);
+  assert.deepEqual(raced.skipped.map((entry) => [entry.index, entry.code]), [[0, 'ALREADY_MARKED']], 'Dev, who scanned meanwhile, is not marked twice');
+  assert.equal(raced.session.marks.filter((mark) => mark.email === studentEmail('dev')).length, 1);
+  assert.equal(raced.session.marks.find((mark) => mark.sapId === sap(6))?.name, 'Student erin');
+
   // A filtered download: only the rows on screen, in that order, with the line saying how.
   const tuesdayMarks = (await attendanceForAdmin(adminReq, tuesday.code)).session.marks;
   const shownOnly = await attendanceExportData(adminReq, tuesday.code, { ids: [tuesdayMarks[1].id], note: 'Shown on screen: Marked · Guest' });
@@ -315,7 +357,7 @@ try {
   const ashaRow = registerSheet.getRows(5, registerSheet.rowCount - 4).find((row) => row.getCell(2).value === 'Student asha');
   assert.ok(ashaRow, 'a student who marked is on the register');
 
-  console.log('Attendance check passed: fresh-QR pass, one mark per scan, location check, one mark per account and SAP ID, shared-phone flag, one mark per phone, lookalike phones, bulk remove/restore, the class roster and marking absentees present, filtered downloads, guests only when allowed, close marks present, take again for latecomers, remove/restore, adding students by hand as college students or guests, searching registered users, repairing names saved as "Student", editing details, owner-only access, the Excel export, and many sessions as one register.');
+  console.log('Attendance check passed: fresh-QR pass, one mark per scan, location check, one mark per account and SAP ID, shared-phone flag, one mark per phone, lookalike phones, bulk remove/restore, the class roster and marking absentees present, the mark queue (one request for many, skips told apart, a scan meanwhile never marked twice), filtered downloads, guests only when allowed, close marks present, take again for latecomers, remove/restore, adding students by hand as college students or guests, searching registered users, repairing names saved as "Student", editing details, owner-only access, the Excel export, and many sessions as one register.');
 } finally {
   if (createdCodes.length) await attendanceSessions().deleteMany({ code: { $in: createdCodes } });
   await studentProfiles().deleteMany({ email: { $in: profileEmails } });

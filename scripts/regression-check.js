@@ -9,14 +9,14 @@ import { closeDatabase, creatorDrafts, resultMailSends, initializeDatabase, serv
 import { invalidateTestCache, testDocByCode } from '../src/data/test-repository.js';
 import { compensateForOutage } from '../src/services/outage.js';
 import { PublicTestError } from '../src/lib/errors.js';
-import { createTest, setNavigation, updateTestSettings } from '../src/services/test-service.js';
+import { createTest, setAdmission, setNavigation, updateTestSettings } from '../src/services/test-service.js';
 import { discardDraft, getDraft, MAX_DRAFT_BYTES, saveDraft } from '../src/services/draft-service.js';
 import { kickResultMails, queueResultMails, resultMailList, resultMailPreview } from '../src/services/result-mail-service.js';
 import { mailAllowance } from '../src/data/mail-allowance.js';
 import { beginGuestSession, getTest, myResponseView, myResults, registerForTest, studentProfile } from '../src/services/registration-service.js';
 import { homeSummary } from '../src/services/home-service.js';
 import {
-  attemptResult, buildAttempt, getAttempt, goToQuestion, nextQuestion, recordFullscreenEvent, saveAnswer, startAttempt, submitAttemptForStudent
+  attemptResult, buildAttempt, getAttempt, goToQuestion, nextQuestion, recordFullscreenEvent, saveAnswer, saveFeedback, startAttempt, submitAttemptForStudent
 } from '../src/services/attempt-service.js';
 import { STRICT_GRACE_MS } from '../src/domain/strict-timing.js';
 import { activityLog } from '../src/domain/activity.js';
@@ -33,7 +33,7 @@ import { config } from '../src/config.js';
 import { END_GRACE_MS } from '../src/domain/attempt-rules.js';
 import { runScheduleOnce } from '../src/services/scheduler.js';
 import { checkTestDevice } from '../src/services/device-service.js';
-import { answerState, testMatrix, testOverview } from '../src/services/overview-service.js';
+import { answerState, testFeedback, testMatrix, testOverview } from '../src/services/overview-service.js';
 import { compute } from '../client/src/screens/admin/analysis-compute.js';
 
 // These checks cover the lock rules, which are off by default (LOCK_ON_EXIT).
@@ -348,6 +348,21 @@ try {
   assert.equal(result.released, true);
   assert.equal(result.score, 3);
 
+  // Feedback after handing in: optional, sent once and final, and the teacher sees who sent it.
+  assert.equal(result.feedback, null, 'no feedback until the student gives some');
+  await expectPublicError(() => saveFeedback(registeredStudentReq, attempt.id, {}), 400);
+  const sentFeedback = await saveFeedback(registeredStudentReq, attempt.id, { rating: 4, difficulty: 'hard', comment: 'Q2 was unclear' });
+  assert.equal(sentFeedback.feedback.rating, 4);
+  assert.equal((await attemptResult(registeredStudentReq, attempt.id)).feedback.comment, 'Q2 was unclear', 'the result page shows it back');
+  await expectPublicError(() => saveFeedback(registeredStudentReq, attempt.id, { rating: 5 }), 409); // once sent, it cannot be changed
+  const classFeedback = (await testFeedback(adminReq, code)).feedback;
+  assert.equal(classFeedback.given, 1);
+  assert.equal(classFeedback.submitted, 1);
+  assert.equal(classFeedback.averageRating, 4, 'the first feedback stands');
+  assert.equal(classFeedback.responses[0].email, studentEmail, 'the teacher sees which student sent it');
+  assert.equal(classFeedback.responses[0].comment, 'Q2 was unclear');
+  await expectPublicError(() => testFeedback({ portalUser: { ...adminReq.portalUser, email: `other-${identifier}@ddn.upes.ac.in` } }, code), 404);
+
   const analysis = await adminExportData(adminReq, code);
   assert.equal(analysis.responses.length, 3);
   assert.equal(analysis.responses.filter((answer) => answer.manualGrading)[0].isCorrect, true);
@@ -380,6 +395,101 @@ try {
   await registerForTest(studentReq, cookieResponse(), second.test.code, { sapId });
   const secondTest = await testDocByCode(second.test.code);
   assert.equal(secondTest.registrations[0].sapId, updatedSapId, 'a saved SAP ID follows the student to every test');
+
+  /* ------------------------------------- letting students in by themselves */
+  {
+    const admit = await createTest(adminReq, objectivePayload(`Admission ${identifier}`, { allowGuests: true }));
+    const admitCode = admit.test.code;
+    createdCodes.push(admitCode);
+    const personReq = (name, email) => ({ portalUser: { email, displayName: name, role: 'student' } });
+    const early = personReq('Early Student', `admit-early-${identifier}@stu.upes.ac.in`);
+    const guest = personReq('Guest: Visitor', `guest-admit-${identifier}@guest.test`);
+    const later = personReq('Later Student', `admit-later-${identifier}@stu.upes.ac.in`);
+    profileEmails.push(early.portalUser.email, later.portalUser.email);
+    const freshSap = (offset) => String(100_000_000 + ((Date.now() + offset) % 890_000_000));
+    const seatOf = async (email) => (await registrations().findOne({ testCode: admitCode, collegeEmail: email }));
+
+    // Off, as every test starts: a request waits for the teacher.
+    const earlyResponse = cookieResponse();
+    await registerForTest(early, earlyResponse, admitCode, { sapId: freshSap(2_000_011) });
+    await registerForTest(guest, cookieResponse(), admitCode, { sapId: freshSap(3_000_017) });
+    assert.equal((await seatOf(early.portalUser.email)).status, 'pending');
+
+    // Waiting on the page is noted - once a minute at most - so "never let in" can be told from "never came".
+    const earlyReq = { ...early, signedCookies: { [`test_access_${admitCode}`]: earlyResponse.cookies.get(`test_access_${admitCode}`) } };
+    await getTest(earlyReq, admitCode);
+    const noted = await seatOf(early.portalUser.email);
+    assert.ok(noted.waitingFirstAt && noted.waitingLastAt, 'a waiting student is seen');
+    await getTest(earlyReq, admitCode);
+    assert.equal((await seatOf(early.portalUser.email)).waitingLastAt.getTime(), noted.waitingLastAt.getTime(), 'not written again within the minute');
+
+    // Start with a request still waiting: the dashboard counts it, and since when.
+    await startTest(adminReq, admitCode);
+    // Counted by MongoDB for the page the dashboard asks for, and the same in memory.
+    const pagedCounts = async () => (await adminDashboard(adminReq, admitCode, { pageSize: 25, section: 'test' })).counts;
+    const memoryCounts = async () => paginateDashboard(await adminDashboard(adminReq, admitCode), { section: 'students' }).counts;
+    const waitingCounts = await pagedCounts();
+    assert.equal(waitingCounts.pending, 2);
+    assert.ok(waitingCounts.oldestPendingAt, 'the longest wait is known');
+    assert.equal((await memoryCounts()).oldestPendingAt, waitingCounts.oldestPendingAt);
+
+    // Turning on auto-approve for students lets in the students waiting - not the guest.
+    const students = await setAdmission(adminReq, admitCode, { autoApproveStudents: true });
+    assert.deepEqual(students.approvedIds, [noted.id]);
+    assert.equal(students.test.autoApproveStudents, true);
+    const letIn = await seatOf(early.portalUser.email);
+    assert.equal(letIn.status, 'approved');
+    assert.equal(letIn.autoApproved, true);
+    assert.equal((await seatOf(guest.portalUser.email)).status, 'pending', 'guests have their own switch');
+    assert.equal((await pagedCounts()).notBegun, 1, 'let in, no paper yet');
+    assert.equal((await memoryCounts()).notBegun, 1);
+
+    // A student arriving now is let in at once, and can begin.
+    const laterResponse = cookieResponse();
+    const arrived = await registerForTest(later, laterResponse, admitCode, { sapId: freshSap(4_000_037) });
+    assert.equal(arrived.registration.status, 'approved');
+    const laterSeat = await seatOf(later.portalUser.email);
+    assert.equal(laterSeat.autoApproved, true);
+    assert.ok(laterSeat.decidedAt, 'approved the moment they asked');
+    const laterReq = { ...later, signedCookies: { [`test_access_${admitCode}`]: laterResponse.cookies.get(`test_access_${admitCode}`) } };
+    assert.equal((await startAttempt(laterReq, admitCode)).status, 'in_progress');
+
+    // A request left pending while its kind is let in by itself (it arrived as
+    // the switch went on, or read an old copy of the test) is let in at the
+    // student's next check, not left waiting for nobody.
+    const straggler = personReq('Straggler Student', `admit-straggler-${identifier}@stu.upes.ac.in`);
+    profileEmails.push(straggler.portalUser.email);
+    const stragglerResponse = cookieResponse();
+    await registerForTest(straggler, stragglerResponse, admitCode, { sapId: freshSap(5_000_041) });
+    await registrations().updateOne({ testCode: admitCode, collegeEmail: straggler.portalUser.email }, { $set: { status: 'pending', decidedAt: null }, $unset: { autoApproved: '' } });
+    const stragglerReq = { ...straggler, signedCookies: { [`test_access_${admitCode}`]: stragglerResponse.cookies.get(`test_access_${admitCode}`) } };
+    assert.equal((await getTest(stragglerReq, admitCode)).registration.status, 'approved', 'the page sees itself let in');
+    assert.equal((await seatOf(straggler.portalUser.email)).autoApproved, true);
+
+    // The teacher's own decision is never "automatic", even on a seat the switch let in.
+    await decideRegistration(adminReq, admitCode, letIn.id, 'reject');
+    await decideRegistration(adminReq, admitCode, letIn.id, 'approve');
+    assert.equal((await seatOf(early.portalUser.email)).autoApproved, false);
+
+    // The guest switch reaches the page; switches cannot change once the test is over.
+    const guests = await setAdmission(adminReq, admitCode, { autoApproveGuests: true });
+    assert.equal(guests.affectedCount, 1);
+    assert.equal((await seatOf(guest.portalUser.email)).status, 'approved');
+    assert.equal((await getTest(laterReq, admitCode)).test.autoApproveGuests, true);
+    await expectPublicError(() => setAdmission(adminReq, admitCode, {}), 400);
+    await closeTest(adminReq, admitCode);
+    await expectPublicError(() => setAdmission(adminReq, admitCode, { autoApproveGuests: false }), 409);
+    // Closed: a student still waiting is no longer noted as waiting.
+    const before = (await seatOf(early.portalUser.email)).waitingLastAt;
+    await registrations().updateOne({ testCode: admitCode, collegeEmail: early.portalUser.email }, { $set: { waitingLastAt: new Date(0) } });
+    await getTest(earlyReq, admitCode).catch(() => {});
+    assert.equal((await seatOf(early.portalUser.email)).waitingLastAt.getTime(), 0, `nothing noted after the close (was ${before.toISOString()})`);
+    // A reset wipes the run, and when anyone was seen waiting for it.
+    await resetTest(adminReq, admitCode);
+    const afterReset = await seatOf(early.portalUser.email);
+    assert.equal(afterReset.waitingFirstAt, undefined);
+    assert.equal(afterReset.waitingLastAt, undefined);
+  }
 
   /* ----------------------------------------------- THE END-TIME POLICY ---- */
   const timing = await createTest(adminReq, objectivePayload(`End time ${identifier}`, { questionMix: { mcq: 2, msq: 0, short: 0 } }));
@@ -1013,6 +1123,7 @@ try {
   assert.equal(rowOf(resumed, otherEmail).attemptStatus, 'submitted', 'a paper the student handed in stays handed in');
   assert.equal(rowOf(resumed, otherEmail).submittedBy, 'student');
   assert.equal((await attemptResult(writing.studentRequest, writingPaper.id)).reopened, true, 'an open result page is sent back to the paper');
+  await expectPublicError(() => saveFeedback(writing.studentRequest, writingPaper.id, { rating: 3 }), 409); // feedback waits for the paper to be handed in again
   const backOnPaper = await getAttempt(writing.studentRequest, oops.test.code);
   assert.equal(backOnPaper.status, 'in_progress');
   assert.equal(backOnPaper.answeredQuestionCount, 1);
@@ -1148,12 +1259,23 @@ try {
   const expiryRow = async (email) => (await testDocByCode(expiryCode)).registrations.find((entry) => entry.collegeEmail === email);
   await decideRegistration(adminReq, expiryCode, (await expiryRow(otherEmail)).id, 'approve');
   // Both asked long ago; only the one nobody answered goes.
+  // A third asked just as long ago, but is still on the waiting page.
+  const stillHereEmail = `regression-still-${identifier}@stu.upes.ac.in`;
+  profileEmails.push(stillHereEmail);
+  await registerForTest({ portalUser: { email: stillHereEmail, displayName: 'Still Here', role: 'student' } }, cookieResponse(), expiryCode,
+    { sapId: String(100_000_000 + ((Date.now() + 6_000_043) % 890_000_000)) });
   const longAgo = new Date(Date.now() - (waitMinutes + 1) * 60_000);
   await registrations().updateMany({ testCode: expiryCode }, { $set: { requestedAt: longAgo } });
+  await registrations().updateOne({ testCode: expiryCode, collegeEmail: stillHereEmail }, { $set: { waitingFirstAt: longAgo, waitingLastAt: new Date() } });
   const swept = await runScheduleOnce();
   assert.ok(swept.expired >= 1, 'the scheduler removes the stale request');
   assert.equal(await expiryRow(studentEmail), undefined, 'an unanswered request is gone after the wait');
   assert.equal((await expiryRow(otherEmail)).status, 'approved', 'an approved student is kept however long ago they asked');
+  assert.equal((await expiryRow(stillHereEmail)).status, 'pending', 'a student still on the waiting page is not a stale request');
+  // Once they have been gone that long too, theirs goes as well.
+  await registrations().updateOne({ testCode: expiryCode, collegeEmail: stillHereEmail }, { $set: { waitingLastAt: longAgo } });
+  await runScheduleOnce();
+  assert.equal(await expiryRow(stillHereEmail), undefined, 'gone from the page past the wait');
   // They simply ask again, and a fresh request is left alone.
   assert.equal((await registerForTest(studentReq, cookieResponse(), expiryCode, { sapId })).registration.status, 'pending');
   await runScheduleOnce();

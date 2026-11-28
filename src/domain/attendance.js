@@ -163,6 +163,7 @@ export function sessionSummary(session) {
   return {
     code: session.code,
     title: session.title,
+    classCode: session.classCode || null,
     createdAt: iso(session.createdAt),
     isOpen: isOpen(session),
     round: currentRound(session)?.number || 0,
@@ -245,4 +246,24 @@ export function classRoster(sessions) {
     }
   }
   return { sessionCount: sessions.length, people: [...people.values()] };
+}
+
+/**
+ * A classroom's roster: everyone seen in its sessions, and everyone in the
+ * classroom (domain/classroom.js) - a student who has never marked is on it
+ * too, so they show as absent. Their classroom name and SAP ID fill any gap.
+ */
+export function rosterWithMembers(roster, members) {
+  const people = new Map(roster.people.map((person) => [person.key, { ...person }]));
+  for (const member of members || []) {
+    const key = registerKey({ email: member.email, isGuest: false });
+    const seen = people.get(key);
+    if (seen) {
+      seen.sapId = seen.sapId || member.sapId || null;
+      seen.email = seen.email || member.email;
+    } else {
+      people.set(key, { key, name: member.name || member.email, sapId: member.sapId || null, email: member.email, isGuest: false, seen: 0, lastSeenAt: null });
+    }
+  }
+  return { sessionCount: roster.sessionCount, people: [...people.values()] };
 }

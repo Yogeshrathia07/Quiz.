@@ -34,6 +34,20 @@ export function marksReleased(test) {
 export const papersToMark = (test) => (test.releaseUnmarked || test.resultsFrozenAt ? 0 : test.toMarkCount || 0);
 
 /**
+ * The one thing a quiz's row offers, by where it stands: papers to mark
+ * first; the live dashboard while it runs; its results once it has ended or
+ * anyone has handed in; otherwise opening it, to set it up or start it.
+ */
+export function nextStepOf(test) {
+  const code = encodeURIComponent(test.code);
+  const marking = papersToMark(test);
+  if (marking > 0) return { id: 'mark', label: `Mark ${marking}`, url: `/?admin=${code}&tab=responses&results=marking:awaiting` };
+  if (test.isStarted && !test.isClosed) return { id: 'monitor', label: 'Monitor', url: `/?admin=${code}` };
+  if (test.isClosed || test.submittedCount > 0) return { id: 'results', label: 'Results', url: `/?admin=${code}&tab=analysis` };
+  return { id: 'open', label: 'Open', url: `/?admin=${code}` };
+}
+
+/**
  * Where a quiz's marks stand for its students, in a few words and a tone:
  * before it ends, the policy; after, whether they are out - and, where short
  * answers are still unmarked, whether those papers wait or show what is marked.

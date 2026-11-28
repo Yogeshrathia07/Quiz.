@@ -13,8 +13,9 @@ import { ANSWER_LOG_MAX, TYPING_MERGE_MS } from '../domain/activity.js';
 import { automaticMarks, earnedMarks, paperMarks, paperScore, pendingMarks, questionMarks } from '../domain/marks.js';
 import {
   adminEmail, attemptContext, hasRegistrationCookie, preparedPaperOf, registrationFor, requireRegistration, requireTestForStudent,
-  serializePaperWrite, updateAttemptWhere, updateRegistrationFields
+  serializePaperWrite, updateAttemptWhere, updateRegistration
 } from '../data/test-repository.js';
+import { ENTRY_LOG_MAX, coordinate, distanceMeters, entryRecord } from '../domain/location-log.js';
 import { startIfDue } from './test-lifecycle.js';
 import { deviceFromRequest, deviceUpdate, ownsTest, recordDevice } from './device-service.js';
 import { deviceRefusal, deviceVerdict } from '../domain/device.js';
@@ -25,6 +26,7 @@ import {
 } from '../domain/strict-timing.js';
 import { lateAnswerDeadline, lateAnswerRecord } from '../domain/late-answers.js';
 import { resultsFrozen } from '../domain/freeze.js';
+import { feedbackView, readFeedback } from '../domain/feedback.js';
 
 // Faculty have no SAP ID, so their paper is seeded from their email instead.
 const attemptSeed = (test, registration) => hmac(`${test.code}:${registration.sapId || registration.collegeEmail}`, config.sessionSecret);
@@ -106,16 +108,6 @@ export function buildAttempt(existingId, test, registration, prepared = null) {
   };
 }
 
-function distanceMeters(latitudeA, longitudeA, latitudeB, longitudeB) {
-  const radians = (degrees) => degrees * Math.PI / 180;
-  const earthRadius = 6_371_000;
-  const deltaLatitude = radians(latitudeB - latitudeA);
-  const deltaLongitude = radians(longitudeB - longitudeA);
-  const angle = Math.sin(deltaLatitude / 2) ** 2
-    + Math.cos(radians(latitudeA)) * Math.cos(radians(latitudeB)) * Math.sin(deltaLongitude / 2) ** 2;
-  return 2 * earthRadius * Math.atan2(Math.sqrt(angle), Math.sqrt(1 - angle));
-}
-
 const LOCATION_ACCURACY_LIMIT_METERS = 200;
 const LOCATION_EDGE_BUFFER_METERS = 75;
 
@@ -145,10 +137,6 @@ export function classifyLocationCheck(test, raw) {
 
 /** The newest readings kept on a paper (one comes at Begin, each question change and about once a minute). */
 const LOCATION_TRAIL_LIMIT = 400;
-const coordinate = (value, limit) => {
-  const number = Number(value);
-  return Number.isFinite(number) && Math.abs(number) <= limit ? Math.round(number * 1e6) / 1e6 : null;
-};
 
 /**
  * One reading as the teacher's Location tab lists it: where the device said
@@ -175,8 +163,9 @@ export function locationReading(raw, check, at, trigger) {
 /**
  * Why a student's page could not get their location at Begin, as the page
  * found it (client/src/lib/geo.js) - kept on the registration so the teacher's
- * row says why, beside the location exception that lets them in. Not the
- * position itself: that is kept only once a paper is open (locationReading).
+ * row says why, beside the location exception that lets them in. Each try at
+ * Begin is kept as well, refused or not, with where the device said it was
+ * (keepEntry): the teacher sees from where they tried to get in.
  */
 const LOCATION_PROBLEMS = ['denied', 'inapp', 'unavailable', 'timeout', 'insecure', 'unsupported', 'imprecise'];
 const locationProblemOf = (raw) => ({
@@ -186,18 +175,34 @@ const locationProblemOf = (raw) => ({
   at: now()
 });
 
+/**
+ * One try at Begin, kept with the student's newest tries (domain/location-log.js
+ * locationHistory) in the same write as whatever else the try changes.
+ */
+const keepEntry = (test, registration, entry, fields = null) => updateRegistration(test.code, registration.id, {
+  ...(fields ? { $set: fields } : {}),
+  $push: { locationEntries: { $each: [entry], $slice: -ENTRY_LOG_MAX } }
+});
+
 async function verifyStartLocation(test, registration, raw) {
   if (!test.locationRequired) return null;
   const latitude = Number(raw?.latitude);
   const longitude = Number(raw?.longitude);
+  const at = now();
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-    if (registration.locationOverride) return classifyLocationCheck(test, raw);
-    await updateRegistrationFields(test.code, registration.id, { locationProblem: locationProblemOf(raw) });
+    if (registration.locationOverride) {
+      await keepEntry(test, registration, entryRecord({ at, result: 'excepted', raw }));
+      return classifyLocationCheck(test, raw);
+    }
+    const problem = locationProblemOf(raw);
+    await keepEntry(test, registration, entryRecord({ at, result: problem.reason, raw }), { locationProblem: problem });
     throw new PublicTestError(403, 'Allow location access to verify that you are at the test venue.', 'LOCATION_NEEDED');
   }
   const distance = distanceMeters(Number(test.locationLatitude), Number(test.locationLongitude), latitude, longitude);
   const accuracy = Number(raw?.accuracyMeters);
   const radius = Number(test.locationRadiusMeters);
+  const check = classifyLocationCheck(test, raw);
+  const tried = (result) => entryRecord({ at, result, raw, distance, status: check.status });
   if (!registration.locationOverride && distance > radius) {
     // Refused only when clearly away: even the near edge of the reading's own
     // margin is past the area and the same buffer the paper's checks allow.
@@ -207,7 +212,7 @@ async function verifyStartLocation(test, registration, raw) {
     // have counted against them.
     const nearEdge = distance - (Number.isFinite(accuracy) ? accuracy : 0);
     if (nearEdge > radius + LOCATION_EDGE_BUFFER_METERS) {
-      await updateRegistrationFields(test.code, registration.id, { locationDistanceMeters: distance });
+      await keepEntry(test, registration, tried('outside'), { locationDistanceMeters: distance });
       throw new PublicTestError(403, `You are outside the permitted test area (${Math.round(distance)} m away; limit ${Math.round(radius)} m). Ask the administrator for an exception if this is incorrect.`);
     }
     // Too vague to tell - a phone sharing only its approximate location (a
@@ -215,7 +220,7 @@ async function verifyStartLocation(test, registration, raw) {
     // a kilometre or more. "You are 1400 m away" would send them looking in
     // the wrong place: say what to change instead.
     if (!Number.isFinite(accuracy) || accuracy > LOCATION_ACCURACY_LIMIT_METERS) {
-      await updateRegistrationFields(test.code, registration.id, {
+      await keepEntry(test, registration, tried('imprecise'), {
         locationProblem: { reason: 'imprecise', asked: null, at: now(), accuracyMeters: Number.isFinite(accuracy) ? Math.round(accuracy) : null }
       });
       throw new PublicTestError(403, `Your phone shared only an approximate location (within ${Math.round(accuracy) || 'several hundred'} m), which cannot show you are at the venue. Turn on Precise Location for your browser - on an iPhone: Settings → Privacy & Security → Location Services → Safari Websites (or Chrome) → Precise Location; on Android: Settings → Apps → Chrome → Permissions → Location → Use precise location. Indoors, also turn on Wi-Fi (no need to connect to a network): phones use it to find where they are. Then try again.`, 'LOCATION_IMPRECISE');
@@ -223,8 +228,10 @@ async function verifyStartLocation(test, registration, raw) {
     // A good reading just past the edge, its margin reaching into the area:
     // the checks during the paper decide, as they would for this reading.
   }
-  await updateRegistrationFields(test.code, registration.id, { locationVerifiedAt: now(), locationDistanceMeters: distance, locationProblem: null });
-  return classifyLocationCheck(test, raw);
+  // Let in: by the check itself, or past it by the teacher's location exception.
+  await keepEntry(test, registration, tried(registration.locationOverride && distance > radius ? 'excepted' : 'allowed'),
+    { locationVerifiedAt: now(), locationDistanceMeters: distance, locationProblem: null });
+  return check;
 }
 
 export const PAUSED_MESSAGE = 'Your teacher has paused your test. Your time is stopped - you carry on from here when they continue it.';
@@ -1515,5 +1522,25 @@ export async function attemptResult(req, attemptId) {
   if (attempt.status !== 'submitted') {
     return { ...attemptView(test, attempt), released: false, ...(attempt.reopenedAt ? { reopened: true } : { wasReset: true }) };
   }
-  return { ...attemptView(test, attempt), ...resultSummary(test, attempt) };
+  return { ...attemptView(test, attempt), ...resultSummary(test, attempt), feedback: feedbackView(attempt.feedback) };
+}
+
+/**
+ * The student's feedback on the test, once their paper is handed in - all of
+ * it optional (domain/feedback.js), and sent once: it cannot be changed
+ * afterwards. It lands only on the paper as it still stands, and only if
+ * none is there yet - two sends racing each other cannot both land.
+ */
+export async function saveFeedback(req, attemptId, raw = {}) {
+  const { test, registration, attempt } = await ownedAttempt(req, attemptId);
+  if (attempt.status !== 'submitted') throw new PublicTestError(409, 'Feedback opens once your test is handed in.', 'NOT_SUBMITTED');
+  if (attempt.feedback) throw new PublicTestError(409, 'You have already sent feedback on this test.', 'FEEDBACK_SENT');
+  const feedback = { ...readFeedback(raw), at: now() };
+  const applied = await updateAttemptWhere(test.code, registration.id, { id: attempt.id, status: 'submitted', feedback: null }, { $set: { feedback } });
+  if (!applied) {
+    const current = (await attemptContext(attempt.id))?.attempt;
+    if (current?.feedback) throw new PublicTestError(409, 'You have already sent feedback on this test.', 'FEEDBACK_SENT');
+    throw new PublicTestError(409, 'Your paper changed while you wrote this. Reload the page and send it again.', 'NOT_SUBMITTED');
+  }
+  return { feedback: feedbackView(feedback) };
 }

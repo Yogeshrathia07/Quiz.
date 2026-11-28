@@ -13,6 +13,37 @@ body{font-family:var(--font);font-size:var(--text-md);line-height:1.5;letter-spa
 button,input,select,textarea{font-family:var(--font)}
 .shell{background:var(--bg-page)}
 ::selection{background:rgb(var(--primary-rgb) / .35)}
+/* The parts the browser draws carry the palette too: the caret, ticks and radios, scrollbars, link underlines. */
+:root{accent-color:var(--primary-fill);scrollbar-color:var(--grip) transparent}
+input,textarea,[contenteditable]{caret-color:var(--primary)}
+a{text-decoration-thickness:1px;text-underline-offset:.2em}
+/* Figures that are compared, or that change in place, keep one width: tables, times, counts, marks, timers. */
+:where(table,time,output,[class*="count"],[class*="-num"],[class*="score"],[class*="percent"],[class*="marks"],[class*="timer"],[class*="clock"],[class*="stat"]){font-variant-numeric:tabular-nums}
+/* No double-tap zoom delay (pinch zoom stays); taps show the controls' own pressed states, not the browser's grey flash. */
+html{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+/* Headings break into even lines, never one word left alone on the last. */
+h1,h2,h3{text-wrap:balance}
+/* A window, menu or panel scrolls on its own: reaching its end does not start the page behind it scrolling. */
+.student-analysis-sheet,.menu-floating,.cls-settings-panel,.cls-editor{overscroll-behavior:contain}
+/* The open list of a native <select> follows the theme too (Windows draws it light otherwise). */
+option{background:var(--bg-input);color:var(--text)}
+/* "Skip to content": the first stop for the keyboard, out of sight until it is focused. */
+.skip-link{position:fixed;top:var(--space-2);left:var(--space-2);z-index:2000;padding:var(--space-2) var(--space-4);border-radius:var(--radius-sm);background:var(--primary-fill);color:var(--white);font-size:var(--text-base);font-weight:700;text-decoration:none;transform:translateY(-200%);transition:transform var(--dur-hover) var(--ease-out)}
+.skip-link:focus{transform:none}
+.skip-link:hover{background:var(--primary-fill-hover);color:var(--white)}
+.skip-link:active{background:var(--primary-fill-pressed)}
+.skip-link:focus-visible{outline:2px solid var(--white);outline-offset:2px}
+/* The skip link's landing place is the page itself, not a control: it takes focus without a ring around everything. */
+#main-content:focus{outline:none}
+/* Reduced motion, on every page (the exam's too): things change at once instead of moving. */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}
+/* Touch screens: a control smaller than a fingertip gets an invisible hit area of --touch-target around it; it looks the same. */
+@media (pointer:coarse){
+  :where(.button-small,.icon-button,.cls-compose-tools button,.cls-linkbar-button,.cls-compose-remove){position:relative}
+  :is(.button-small,.icon-button,.cls-compose-tools button,.cls-linkbar-button,.cls-compose-remove)::after{content:"";position:absolute;top:50%;left:50%;width:max(100%,var(--touch-target));height:max(100%,var(--touch-target));transform:translate(-50%,-50%)}
+}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:calc(var(--space-0-5) * -1);overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 /* Typography: semibold, never heavy */
@@ -86,6 +117,8 @@ strong,b{font-weight:650}
 .notice.success{background:rgb(var(--ok-rgb) / .1);border-color:rgb(var(--ok-rgb) / .35);color:var(--ok-text)}
 .schedule-banner{background:var(--bg-raised);border:1px solid var(--border);color:var(--text)}
 .schedule-banner .banner-text>span{color:var(--text-2)}
+/* "Auto-approve on" beside the status: a note, not a button (its switch is in More). */
+.schedule-banner .banner-badge{margin-left:var(--space-2);vertical-align:middle}
 .empty{color:var(--text-2)}
 /* Messages: plain white frosted glass with no outline, so the edges fade
    into the page, which stays faintly visible behind.
@@ -120,19 +153,16 @@ strong,b{font-weight:650}
 .text-input:focus,.text-area:focus,.select:focus,.text-input:focus-visible{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px rgb(var(--primary-rgb) / .25)}
 .select{padding-right:var(--space-8)}
 .field-label{color:var(--text-2);font-weight:600}
-.stepper{background:var(--bg-input);border-color:var(--border)}
-.stepper button{background:var(--bg-raised);color:var(--text)}
-.stepper button:hover:not(:disabled){background:var(--border);color:var(--text)}
 .switch{background:var(--border)}
 .switch-row.is-on .switch,.toggle-option.is-on .switch{background:var(--primary)}
 .switch-row.is-on .switch::after{background:var(--white)}
 input[type="checkbox"],input[type="radio"]{accent-color:var(--primary)}
 
 /* Buttons */
-.button{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2);min-height:44px;padding:0 var(--space-4);border:1px solid transparent;border-radius:var(--r-sm);font-size:var(--text-base);font-weight:600;letter-spacing:0;box-shadow:none;transition:background .15s,border-color .15s,color .15s,box-shadow .15s}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2);min-height:44px;padding:0 var(--space-4);border:1px solid transparent;border-radius:var(--r-sm);font-size:var(--text-base);font-weight:600;letter-spacing:0;box-shadow:none;transition:background var(--dur-hover),border-color var(--dur-hover),color var(--dur-hover),box-shadow var(--dur-hover)}
 .button:focus-visible,.link-button:focus-visible,.icon-button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 .button:active:not(:disabled){transform:none}
-.button-primary{background:var(--primary-fill);color:var(--white);border-color:var(--primary-fill);box-shadow:0 4px 14px rgb(var(--primary-rgb) / .22)}
+.button-primary{background:var(--primary-fill);color:var(--white);border-color:var(--primary-fill);box-shadow:none}
 .button-primary:hover:not(:disabled){background:var(--primary-fill-hover);border-color:var(--primary-fill-hover);color:var(--white)}
 .button-primary:active:not(:disabled){background:var(--primary-pressed);border-color:var(--primary-pressed)}
 .button-tinted{background:rgb(var(--primary-rgb) / .12);color:var(--primary-text);border-color:rgb(var(--primary-rgb) / .45)}
@@ -215,7 +245,7 @@ kbd{background:var(--bg-raised);border-color:var(--border);color:var(--text-2)}
 .ql-list{display:grid;gap:var(--space-4)}
 /* One row per quiz: what it is, where it stands, how it went, what to do */
 .ql-list{gap:var(--space-2-5)}
-.ql-card{display:grid;grid-template-columns:minmax(0,1.7fr) 110px minmax(170px,1fr) 80px auto;align-items:center;gap:var(--space-6);padding:var(--space-4) var(--space-5);border:0;border-radius:var(--r-lg);background:var(--bg-card);transition:background .15s}
+.ql-card{display:grid;grid-template-columns:minmax(0,1.7fr) 110px minmax(170px,1fr) 80px auto;align-items:center;gap:var(--space-6);padding:var(--space-4) var(--space-5);border:0;border-radius:var(--r-lg);background:var(--bg-card);transition:background var(--dur-hover)}
 .ql-card .badge{justify-self:start}
 
 .ql-progress-text{color:var(--text-2);font-size:var(--text-base);white-space:nowrap}
@@ -223,6 +253,20 @@ kbd{background:var(--bg-raised);border-color:var(--border);color:var(--text-2)}
 
 .ql-card:hover{background:var(--bg-hover)}
 .ql-card.is-archived{opacity:.7}
+/* A stripe down a quiz's left edge in its status's colour (its badge says it in words too). */
+.ql-card::before{content:"";position:absolute;top:var(--space-3);bottom:var(--space-3);left:0;width:3px;border-radius:0 var(--radius-pill) var(--radius-pill) 0;background:var(--grip)}
+.ql-card.is-live::before{background:var(--ok);box-shadow:0 0 0 3px rgb(var(--ok-rgb) / .16)}
+.ql-card.is-scheduled::before{background:var(--primary)}
+.ql-card.is-completed::before{background:var(--text-muted)}
+.ql-card.is-archived::before{background:var(--border-strong)}
+/* Submitted out of registered, with a thin bar under it; nothing to count before anyone is in. */
+.ql-progress-text.has-meter{display:grid;gap:var(--space-1-5)}
+.ql-progress-text.is-empty{color:var(--text-muted)}
+.ql-meter{display:block;width:100%;max-width:180px;height:4px;overflow:hidden;border-radius:var(--radius-pill);background:var(--bg-input)}
+.ql-meter>span{display:block;height:100%;border-radius:inherit;background:var(--primary);transition:width var(--dur-panel) var(--ease-out)}
+.ql-card.is-live .ql-meter>span{background:var(--ok)}
+.ql-step{min-width:124px;justify-content:center}
+@media (prefers-reduced-motion:reduce){.ql-meter>span{transition:none}}
 .ql-card-title{min-width:0}
 .ql-card-title h2{margin:0;font-size:var(--text-md);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;line-height:1.35}
 .ql-card-title h2 a{color:var(--text);text-decoration:none}
@@ -273,7 +317,7 @@ kbd{background:var(--bg-raised);border-color:var(--border);color:var(--text-2)}
 [data-area] .dash-stats.has-5{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
 /* To mark, when there is something to mark, opens that list: the whole tile
    is the button, and it brightens on hover rather than underlining */
-[data-area] .dash-stats>div.is-link{position:relative;transition:background .15s}
+[data-area] .dash-stats>div.is-link{position:relative;transition:background var(--dur-hover)}
 .dash-stat-link{display:grid;gap:var(--space-0-5);width:100%;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .dash-stat-link::after{content:"";position:absolute;inset:0}
 .dash-stat-link:focus-visible{outline:none}
@@ -361,7 +405,7 @@ kbd{background:var(--bg-raised);border-color:var(--border);color:var(--text-2)}
 /* Where students may go back: a question that still has time is a button - a
    thin blue ring at rest (3.45:1 on grey), a full ring under the pointer,
    pressed a little smaller; held while a move is under way. */
-.strict-dots .q-dot.can-go{cursor:pointer;box-shadow:inset 0 0 0 1.5px var(--primary);transition:box-shadow .12s,transform .12s}
+.strict-dots .q-dot.can-go{cursor:pointer;box-shadow:inset 0 0 0 1.5px var(--primary);transition:box-shadow var(--dur-press),transform var(--dur-press)}
 .strict-dots .q-dot.can-go:hover:not(:disabled){box-shadow:inset 0 0 0 2.5px var(--primary)}
 .strict-dots .q-dot.can-go:active:not(:disabled){box-shadow:inset 0 0 0 2.5px var(--primary-fill-pressed);transform:scale(.92)}
 .strict-dots .q-dot.can-go:disabled{cursor:default;box-shadow:none;opacity:.6}
@@ -501,7 +545,7 @@ th.cell-num{text-align:right}
 
 /* Actions appear on hover or keyboard focus (always, on touch screens) */
 @media (hover:hover) and (min-width:761px){
-  .xrow .xrow-actions .table-actions{opacity:0;transition:opacity .12s}
+  .xrow .xrow-actions .table-actions{opacity:0;transition:opacity var(--dur-press)}
   .xrow:hover .xrow-actions .table-actions,.xrow:focus-within .xrow-actions .table-actions{opacity:1}
 }
 
@@ -514,11 +558,11 @@ th.cell-num{text-align:right}
 .state-legend-note{margin:0;color:var(--text-2);font-size:var(--text-xs)}
 
 /* The meaning of a sign, at once on hover (components/HoverTips): a small card, edged in the sign's colour. */
-.hover-tip{position:fixed;z-index:1300;max-width:min(300px,calc(100vw - 16px));padding:var(--space-1-5) var(--space-2-5);border:1px solid var(--border);border-left:3px solid var(--text-3);border-radius:var(--radius-sm);background:var(--bg-page);color:var(--text);font-size:var(--text-xs);font-weight:600;line-height:1.4;box-shadow:var(--shadow-md);pointer-events:none;animation:hover-tip-in .1s ease-out}
-.hover-tip.is-ok{border-left-color:var(--ok)}
-.hover-tip.is-warn{border-left-color:var(--warn)}
-.hover-tip.is-danger{border-left-color:var(--bad)}
-.hover-tip.is-info{border-left-color:var(--primary)}
+.hover-tip{position:fixed;z-index:1300;max-width:min(300px,calc(100vw - 16px));padding:var(--space-1-5) var(--space-2-5);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-page);color:var(--text);font-size:var(--text-xs);font-weight:600;line-height:1.4;box-shadow:var(--shadow-md);pointer-events:none;animation:hover-tip-in .1s ease-out}
+.hover-tip.is-ok{border-color:color-mix(in srgb,var(--ok) 60%,transparent)}
+.hover-tip.is-warn{border-color:color-mix(in srgb,var(--warn) 60%,transparent)}
+.hover-tip.is-danger{border-color:color-mix(in srgb,var(--bad) 60%,transparent)}
+.hover-tip.is-info{border-color:color-mix(in srgb,var(--primary) 60%,transparent)}
 @keyframes hover-tip-in{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.hover-tip{animation:none}}
 .th-with-tip{display:inline-flex;align-items:center;gap:var(--space-1)}
@@ -553,6 +597,9 @@ th.cell-num{text-align:right}
   .students-toolbar .controls{flex-direction:row;flex-wrap:wrap}
   .students-toolbar .controls .action-menu,.students-toolbar .controls>.button{flex:1 1 0;min-width:0}
   .students-toolbar .controls .action-menu>.button{width:100%;justify-content:center}
+  /* A ⋮ stays a round button beside the others, never stretched across the row. */
+  .students-toolbar .controls .action-menu:has(>.icon-button){flex:0 0 auto}
+  .students-toolbar .controls .action-menu>.icon-button{display:inline-flex;width:40px}
   .xrow .cell-num{text-align:left}
   .xrow .cell-num .cell-row{justify-content:flex-start}
 }
@@ -620,17 +667,17 @@ th.cell-num{text-align:right}
   font-weight:700;
   letter-spacing:-.01em;
   box-shadow:none;
-  transition:transform .16s ease,background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease;
+  transition:transform var(--dur-hover) var(--ease-out),background var(--dur-hover) var(--ease-out),border-color var(--dur-hover) var(--ease-out),color var(--dur-hover) var(--ease-out),box-shadow var(--dur-hover) var(--ease-out);
 }
-.button:not(:disabled):hover{transform:translateY(-1px)}
+.button:not(:disabled):hover{transform:none}
 .button:active:not(:disabled){transform:translateY(0) scale(.975)}
 .button-primary{
   background:var(--primary-fill);
   border-color:var(--primary-fill);
   color:var(--white);
-  box-shadow:0 7px 18px rgb(var(--primary-rgb) / .25);
+  box-shadow:none;
 }
-.button-primary:hover:not(:disabled){background:var(--primary-fill-hover);border-color:var(--primary-fill-hover);box-shadow:0 10px 22px rgb(var(--primary-rgb) / .3)}
+.button-primary:hover:not(:disabled){background:var(--primary-fill-hover);border-color:var(--primary-fill-hover);box-shadow:none}
 .button-secondary,
 .notice .button-secondary,.join-card .button-secondary,
 .link-box .button-secondary,.nav-panel-actions .button-secondary{
@@ -644,17 +691,19 @@ th.cell-num{text-align:right}
   color:var(--text);
 }
 .button-secondary svg{color:inherit}
-/* One brightness for every tinted button: clearly coloured, never a solid block.
-   Primary stays solid - it is the one main action on a screen. */
-.button-tinted{background:var(--primary-fill);border-color:transparent;color:var(--white)}
-.button-tinted:hover:not(:disabled){background:var(--primary-fill);border-color:transparent;color:var(--white)}
+/* A row's own action (Open, Monitor, Mark, Results): blue OUTLINED at rest, FILLED on hover, darker
+   with a ring while pressed - as View and Block are. Primary stays solid: the one main action on a screen. */
+.button-tinted{background:transparent;border-color:var(--primary);color:var(--primary-text)}
+.button-tinted:hover:not(:disabled){background:var(--primary-fill);border-color:var(--primary-fill);color:var(--white)}
+.button-tinted:active:not(:disabled){background:var(--primary-fill-pressed);border-color:var(--primary);color:var(--white);box-shadow:var(--glow-primary)}
+.button-tinted svg{color:inherit}
 .button-warning{background:var(--warn);border-color:transparent;color:var(--bg-page)}
 .button-warning:hover:not(:disabled){background:var(--warn);border-color:transparent;color:var(--bg-page)}
 .button-success{background:var(--ok-fill);border-color:transparent;color:var(--white)}
 .button-success:hover:not(:disabled){background:var(--ok-fill-hover);border-color:transparent;color:var(--white)}
 .button-danger{background:var(--bad-fill);border-color:transparent;color:var(--white)}
 .button-danger:hover:not(:disabled){background:var(--bad-fill);border-color:transparent;color:var(--white)}
-.button-danger-solid{background:var(--bad-fill);border-color:var(--bad-fill);box-shadow:0 7px 18px rgb(var(--bad-rgb) / .2)}
+.button-danger-solid{background:var(--bad-fill);border-color:var(--bad-fill);box-shadow:none}
 .button-danger-solid:hover:not(:disabled){background:var(--bad-fill-hover);border-color:var(--bad-fill-hover)}
 .button-quiet{border-color:transparent;border-radius:var(--radius-pill);color:var(--text-2)}
 .button-quiet:hover:not(:disabled){background:var(--bg-raised);color:var(--text)}
@@ -667,12 +716,16 @@ th.cell-num{text-align:right}
   min-height:42px;
   padding:0;
   border-radius:var(--radius-pill);
-  background:var(--primary-fill);
+  background:var(--secondary-fill);
   border-color:transparent;
-  color:var(--white);
+  color:var(--text);
 }
-.button.icon-button:hover:not(:disabled),.icon-button:hover:not(:disabled){background:var(--primary-fill);border-color:transparent;color:var(--white)}
-.button.icon-button.is-on,.icon-button.is-on{background:var(--primary-fill);border-color:var(--primary-fill);color:var(--white);box-shadow:0 6px 16px rgb(var(--primary-rgb) / .25)}
+/* Round icon buttons (a row's ⋮, a toolbar's menus) are the neutral grey of the secondary actions: lighter on
+   hover, blue while their menu is open or the button is on, so the one blue thing on a row is its own action. */
+.button.icon-button:hover:not(:disabled),.icon-button:hover:not(:disabled){background:var(--secondary-fill-hover);border-color:transparent;color:var(--white)}
+.button.icon-button:active:not(:disabled),.icon-button:active:not(:disabled){background:var(--primary-fill-pressed);border-color:transparent;color:var(--white)}
+.button.icon-button[aria-expanded="true"],.icon-button[aria-expanded="true"],
+.button.icon-button.is-on,.icon-button.is-on{background:var(--primary-fill);border-color:var(--primary-fill);color:var(--white);box-shadow:none}
 .button.icon-button.button-danger,.icon-button.button-danger{background:var(--bad-fill);border-color:transparent;color:var(--white)}
 .button.icon-button.button-danger:hover:not(:disabled),.icon-button.button-danger:hover:not(:disabled){background:rgb(var(--bad-rgb) / .23);border-color:rgb(var(--bad-rgb) / .44);color:var(--white)}
 /* Close (✕) on every pop-up and on the filter panel: red, the same red as delete. */
@@ -710,10 +763,10 @@ th.cell-num{text-align:right}
   font-weight:700;
   white-space:nowrap;
   cursor:pointer;
-  transition:background .16s ease,border-color .16s ease,color .16s ease;
+  transition:background var(--dur-hover) var(--ease-out),border-color var(--dur-hover) var(--ease-out),color var(--dur-hover) var(--ease-out);
 }
 [data-area] .dashboard-tabs .dashboard-tab input{position:absolute;width:1px;height:1px;margin:calc(var(--space-0-5) * -1);overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-[data-area] .dashboard-tabs .tab-radio{width:14px;height:14px;border:2px solid var(--text-muted);border-radius:var(--radius-pill);transition:border-color .16s ease,box-shadow .16s ease}
+[data-area] .dashboard-tabs .tab-radio{width:14px;height:14px;border:2px solid var(--text-muted);border-radius:var(--radius-pill);transition:border-color var(--dur-hover) var(--ease-out),box-shadow var(--dur-hover) var(--ease-out)}
 [data-area] .dashboard-tabs .dashboard-tab:hover{background:rgb(var(--primary-rgb) / .1);color:var(--text)}
 [data-area] .dashboard-tabs .dashboard-tab.is-selected{background:rgb(var(--primary-rgb) / .18);border-color:rgb(var(--primary-rgb) / .48);color:var(--text)}
 [data-area] .dashboard-tabs .dashboard-tab.is-selected .tab-radio{border-color:var(--primary-text);box-shadow:none;background:radial-gradient(circle,var(--primary-text) 0 2.5px,transparent 3px)}
@@ -739,9 +792,6 @@ th.cell-num{text-align:right}
 [data-area] .quick-picks button{border-radius:var(--radius-pill);padding-left:var(--space-3-5);padding-right:var(--space-3-5)}
 [data-area] .exam-submit{border-radius:var(--radius-pill)}
 [data-area] .link-button{border-radius:var(--radius-pill)}
-[data-area] .stepper{border-radius:var(--radius-pill);overflow:hidden}
-[data-area] .stepper button:first-child{border-radius:var(--radius-pill) 0 0 var(--radius-pill)}
-[data-area] .stepper button:last-child{border-radius:0 var(--radius-pill) var(--radius-pill) 0}
 
 /* No outlines on buttons: colour alone tells them apart */
 [data-area] .quick-picks button{background:var(--bg-raised);border-color:transparent;color:var(--text)}
@@ -781,10 +831,10 @@ th.cell-num{text-align:right}
 .pill-switches{display:flex;flex-wrap:wrap;gap:var(--space-2)}
 .pill-switches .switch-row{flex:0 0 auto;min-height:0;padding:var(--space-2) var(--space-4) var(--space-2) var(--space-2-5);border:0;border-radius:var(--radius-pill);background:var(--bg-raised)}
 .pill-switches .switch-row.is-on{background:rgb(var(--primary-rgb) / .16)}
-.compact-numbers,.leave-limits{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:var(--space-3) var(--space-4)}
+/* Columns well apart, so one stepper's + never reads as the next one's -. */
+.compact-numbers,.leave-limits{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:var(--space-3) var(--space-8)}
 .compact-numbers .stepper-field,.leave-limits .stepper-field{display:grid;gap:var(--space-1-5)}
-.compact-numbers .stepper,.leave-limits .stepper{width:100%;height:42px}
-.compact-numbers .stepper input,.leave-limits .stepper input{flex:1;min-width:0}
+.compact-numbers .stepper,.leave-limits .stepper{width:100%}
 /* Questions per student: the type name is the stepper's own label again. */
 .pool-picker.compact-numbers .pool-type{display:block;padding:0;border:0;background:none}
 .pool-picker.compact-numbers .stepper-field .field-label{position:static;width:auto;height:auto;overflow:visible;clip:auto}
@@ -794,35 +844,30 @@ th.cell-num{text-align:right}
 .pool-picker.compact-numbers .stepper-field .field-label{display:block;margin:0;color:var(--text-2);font-size:var(--text-sm);font-weight:600}
 .strict-fields>.switch-row{border-bottom:0}
 /* A section's last switch needs no line of its own: the next section's title draws one, or its card ends. */
-.form-wide:has(+ .form-group-title)>.switch-row:last-child,
+.form-wide:has(+ .creator-section)>.switch-row:last-child,
 .form-section>.form-grid>.form-wide:last-child>.switch-row:last-child{border-bottom:0}
 
-/* The create form: one card per group, its title first - a number in the order a test is thought through, the
-   title, and a line on what the group is for. */
-.form-section>.form-grid>.form-group-title:first-child{margin-top:0;padding-top:0;border-top:0}
-.form-group-title.has-step{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:var(--space-3)}
-.form-group-title.has-step h2{grid-column:2}
-.form-group-title.has-step p{grid-column:2}
-.form-step{grid-row:1;display:grid;place-items:center;width:30px;height:30px;border-radius:var(--radius-pill);background:rgb(var(--primary-rgb) / .16);color:var(--primary-text);font-size:var(--text-sm);font-weight:800;font-variant-numeric:tabular-nums}
 /* What a choice opens: under that choice, set in, with a line down its side tying it to it. */
 .dependent-fields{display:grid;gap:var(--space-3);justify-items:start;min-width:0;padding-left:var(--space-4);border-left:2px solid var(--depends-line)}
 .dependent-fields>*{max-width:100%}
 .dependent-fields>.strict-fields,.dependent-fields>.location-settings,.dependent-fields.leave-limits{justify-self:stretch}
+/* Previous / Next / Timer: rows across the full width, so their lines and hover meet the edge (their notes are behind an (i)). */
+.strict-fields>.switch-list{justify-self:stretch}
 .dependent-fields>.location-settings{margin-top:0}
 .leave-limits.dependent-fields{justify-items:stretch}
 
 /* Create test & QR (Save changes): the form's one main action - in green, it finishes the test - and big enough
    to find at once. */
 .button.button-create{min-height:52px;padding:var(--space-3) var(--space-8);border-radius:var(--radius-pill);font-size:var(--text-md);font-weight:800}
-.button.button-create:not(:disabled){border-color:var(--ok-fill);background:var(--ok-fill);color:var(--white);box-shadow:0 7px 18px rgb(var(--ok-rgb) / .28)}
-.button.button-create:hover:not(:disabled){border-color:var(--ok-fill-hover);background:var(--ok-fill-hover);color:var(--white);box-shadow:0 10px 22px rgb(var(--ok-rgb) / .34)}
-.button.button-create:active:not(:disabled){border-color:var(--ok-fill-pressed);background:var(--ok-fill-pressed)}
-.button.button-create:focus-visible{outline:2px solid var(--ok);outline-offset:3px}
+/* Create / Save the quiz: the form's main action, so the main blue (green is kept for success messages). */
+.button.button-create:not(:disabled){border-color:var(--primary-fill);background:var(--primary-fill);color:var(--white);box-shadow:none}
+.button.button-create:hover:not(:disabled){border-color:var(--primary-fill-hover);background:var(--primary-fill-hover);color:var(--white);box-shadow:none}
+.button.button-create:active:not(:disabled){border-color:var(--primary-fill-pressed);background:var(--primary-fill-pressed)}
+.button.button-create:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
 
 /* sec / min picker inside a time box: reads like the unit label, with a small caret. */
-.stepper-unit:has(.stepper-unit-select){padding:0}
-.stepper-unit-select{height:100%;padding:0 var(--space-5) 0 var(--space-2-5);border:0;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23AAB6BC' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 8px center;color:var(--text-2);font:inherit;font-size:var(--text-sm);font-weight:700;cursor:pointer;appearance:none;-webkit-appearance:none}
-.stepper-unit-select:hover{color:var(--text)}
+.stepper-unit-select{height:30px;padding:0 var(--space-5) 0 var(--space-2);border:0;border-radius:var(--radius-sm);background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23AAB6BC' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 8px center;color:var(--text-2);font:inherit;font-size:var(--text-sm);font-weight:700;cursor:pointer;appearance:none;-webkit-appearance:none}
+.stepper-unit-select:hover{color:var(--text);background-color:var(--bg-input)}
 .stepper-unit-select:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .stepper-unit-select option{background:var(--bg-card);color:var(--text)}
 
@@ -841,7 +886,7 @@ th.cell-num{text-align:right}
 .questions-bar-title{display:flex;align-items:baseline;gap:var(--space-2-5);min-width:0}
 .questions-bar-title strong{color:var(--text);font-size:var(--text-md)}
 .questions-bar-title span{color:var(--text-3);font-size:var(--text-base)}
-.questions-bar-caret{transition:transform .15s ease}
+.questions-bar-caret{transition:transform var(--dur-hover) var(--ease-out)}
 .questions-bar-caret.is-open{transform:rotate(180deg)}
 .question-editors[hidden]{display:none}
 .questions-bar-title span{min-width:24px;padding:var(--space-0-5) var(--space-2);border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text-2);font-size:var(--text-xs);font-weight:700;text-align:center}
@@ -867,7 +912,7 @@ th.cell-num{text-align:right}
 }
 .creator-sidebar-heading{display:flex;align-items:center;gap:var(--space-2);min-width:0}
 .creator-sidebar-title{min-width:0;margin:0;font-size:var(--text-lg);line-height:1.3;letter-spacing:-.025em;text-box-trim:trim-both;text-box-edge:cap alphabetic}
-.creator-nav-back{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text-soft);cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.creator-nav-back{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text-soft);cursor:pointer;transition:background var(--dur-hover),border-color var(--dur-hover),color var(--dur-hover)}
 .creator-nav-back:hover,.creator-nav-back:focus-visible{background:var(--primary-text);border-color:var(--primary-text);color:var(--on-accent)}
 .creator-nav-back:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) + var(--space-3))}
@@ -879,13 +924,13 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
 .creator-bar-actions>.button{flex:none;min-width:0}
 .creator-bar .button.button-create{min-height:42px;padding:0 var(--space-3);font-size:var(--text-base);white-space:nowrap}
 .creator-bar-note-short{display:none}
-.creator-bar .button.button-create:not(:disabled){box-shadow:0 4px 12px rgb(var(--ok-rgb) / .24)}
+.creator-bar .button.button-create:not(:disabled){box-shadow:none}
 
 .creator-toggles{position:relative;display:grid;gap:var(--space-1);min-width:0}
 .creator-toggle{
   display:flex;align-items:center;justify-content:flex-start;gap:var(--space-2-5);min-width:0;min-height:44px;padding:var(--space-2) var(--space-3);
   border:0;border-radius:var(--r-md);background:transparent;color:var(--text-2);font:inherit;font-size:var(--text-base);font-weight:700;text-align:left;
-  cursor:pointer;transition:background .15s,color .15s
+  cursor:pointer;transition:background var(--dur-hover),color var(--dur-hover)
 }
 .creator-toggle:hover{background:var(--bg-hover);color:var(--text)}
 .creator-toggle:active{background:var(--bg-raised);color:var(--text)}
@@ -911,7 +956,7 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
 .creator-top-fields{display:grid;gap:var(--space-3);min-width:0}
 .creator-field{display:grid;gap:var(--space-1-5);min-width:0}
 .creator-field .field-label{margin:0}
-.creator-field .field-label-row{margin:0}
+
 .creator-field .text-input{height:40px}
 .creator-field .text-area{display:block;min-height:88px;max-height:50vh}
 .field-label .field-optional{margin-left:var(--space-1);color:var(--text-3);font-weight:600}
@@ -944,10 +989,8 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
 .creator-panel-top{display:flex;align-items:flex-start;gap:var(--space-3);margin-bottom:var(--space-3);padding-bottom:var(--space-3);border-bottom:1px solid var(--border)}
 .creator-panel-top{align-items:center}
 .creator-panel-top .creator-part-icon{background:rgb(var(--accent-rgb) / .16);color:var(--accent)}
-.creator-panel-text{display:grid;gap:var(--space-0-5);min-width:0}
+.creator-panel-text{display:flex;align-items:center;gap:var(--space-0-5);min-width:0}
 .creator-panel-text h2{margin:0;color:var(--text);font-size:var(--text-lg);font-weight:700;line-height:1.25}
-.creator-panel-text p{margin:0;color:var(--text-2);font-size:var(--text-sm);line-height:1.4}
-.creator-panel-hint{margin:0 0 var(--space-3)}
 @media (min-width:701px){
   /* Both panes fill the workspace, regardless of the selected section's
      content. Short windows scroll internally instead of shrinking controls. */
@@ -1016,9 +1059,7 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
 .creator-section{margin-top:var(--space-2);padding-top:var(--space-4);border-top:1px solid var(--border)}
 .form-grid>.creator-section:first-child{margin-top:0;padding-top:0;border-top:0}
 .creator-section h3{margin:0;color:var(--text);font-size:var(--text-md);font-weight:700}
-.creator-section p{margin:var(--space-0-5) 0 0;color:var(--text-2);font-size:var(--text-sm)}
 /* What the option picked now does, under a choice (ChoiceCards `hint`). */
-.choice-hint{max-width:72ch;margin:var(--space-1-5) 0 0}
 /* Switches as a list: each with one line on what it does. */
 .switch-list{display:grid}
 .switch-list .switch-row{align-items:flex-start;padding:var(--space-3) var(--space-1);border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent}
@@ -1026,8 +1067,6 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
 .switch-list .switch-row:not(.is-disabled):hover{background:var(--bg-hover)}
 .switch-list .switch-row:not(.is-disabled):active{background:var(--bg-raised)}
 .switch-list .switch-row .switch{margin-top:var(--space-0-5)}
-.switch-row-body{display:grid;gap:var(--space-0-5);min-width:0}
-.switch-row .switch-row-hint{margin:0;color:var(--text-2);font-size:var(--text-sm);font-weight:500;line-height:1.4}
 
 /* The questions, one row each: its number, its words, then type, options and marks - its editor under it once opened. */
 .question-table{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3);min-width:0}
@@ -1047,7 +1086,7 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
 .question-row-words.is-empty{color:var(--text-2);font-style:italic}
 .question-row-meta{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--space-1-5)}
 .question-chip{display:inline-flex;align-items:center;gap:var(--space-1-5);height:24px;padding:0 var(--space-2-5);border-radius:var(--radius-pill);background:var(--bg-card);color:var(--text-soft);font-size:var(--text-xs);font-weight:600;white-space:nowrap}
-.question-row-caret{color:var(--text-2);transition:transform .15s ease}
+.question-row-caret{color:var(--text-2);transition:transform var(--dur-hover) var(--ease-out)}
 .question-row.is-open .question-row-caret{color:var(--primary-text);transform:rotate(180deg)}
 .question-row-editor{padding:0 var(--space-3-5) var(--space-3-5)}
 .question-row-editor[hidden]{display:none}
@@ -1082,13 +1121,13 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
 
 /* A choice question's options: 2 to 10, each with its tick and a ✕, then Add option. */
 .option-editor{display:grid;gap:var(--space-2);margin-top:var(--space-3)}
-.option-editor-head{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-2)}
+.option-editor-head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2)}
 .option-editor-head .field-label{margin:0}
 .option-count{color:var(--text-2);font-size:var(--text-xs);font-weight:700;font-variant-numeric:tabular-nums}
 .option-editor>.help{margin:0}
 .option-editor .option-edit-row{grid-template-columns:24px minmax(0,1fr) auto}
 .option-edit-row input[type=radio],.option-edit-row input[type=checkbox]{width:17px;height:17px;accent-color:var(--primary)}
-.option-remove{display:grid;place-items:center;flex:none;width:36px;height:36px;padding:0;border:1px solid var(--border-strong);border-radius:var(--radius-pill);background:transparent;color:var(--text-2);cursor:pointer;transition:border-color .15s,color .15s,background .15s}
+.option-remove{display:grid;place-items:center;flex:none;width:36px;height:36px;padding:0;border:1px solid var(--border-strong);border-radius:var(--radius-pill);background:transparent;color:var(--text-2);cursor:pointer;transition:border-color var(--dur-hover),color var(--dur-hover),background var(--dur-hover)}
 .option-remove:hover:not(:disabled){border-color:var(--bad);color:var(--bad)}
 .option-remove:active:not(:disabled){border-color:var(--bad);background:rgb(var(--bad-rgb) / .14);color:var(--bad)}
 .option-remove:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
@@ -1097,10 +1136,9 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
 @media (prefers-reduced-motion:reduce){.question-row-caret,.option-remove{transition:none}}
 
 /* Settings that cannot change any more (a running test), and switches under the pointer. */
-.switch-row.is-disabled{cursor:default;opacity:.55}
+.switch-row.is-disabled{cursor:default}
+.switch-row.is-disabled :is(.switch,.switch-row-text>strong){opacity:.55}
 /* With a reason under it, only the switch and its name fade: the reason stays readable. */
-.switch-row.is-disabled.has-hint{opacity:1}
-.switch-row.is-disabled.has-hint :is(.switch,.switch-row-text){opacity:.55}
 .pill-switches .switch-row:not(.is-disabled):hover{background:var(--bg-input)}
 .pill-switches .switch-row.is-on:not(.is-disabled):hover{background:rgb(var(--primary-rgb) / .24)}
 .pill-switches .switch-row:not(.is-disabled):active{background:var(--bg-hover)}
@@ -1136,8 +1174,15 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
 .result-mail-options .switch-row-text strong{overflow-wrap:anywhere}
 .result-mail-options .switch-row.has-hover-hint{padding-inline:var(--space-2);border-bottom:0;border-radius:var(--r-md)}
 .result-mail-options .switch-row.has-hover-hint:is(:hover,:focus-within){background:var(--bg-hover)}
-.switch-hover-note{position:fixed;z-index:1200;max-width:min(300px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:var(--space-2) var(--space-3);overflow:auto;border:1px solid var(--border);border-radius:var(--r-md);background:var(--bg-raised);color:var(--text);font-size:var(--text-sm);line-height:1.45;box-shadow:0 4px 16px rgb(var(--black-rgb) / .22);pointer-events:none;overflow-wrap:anywhere}
-.switch-hover-note[hidden]{display:none}
+/* Words that say more when pointed at, tapped or reached with Tab (useHoverHint): a faint dotted underline is
+   the only sign - no icon - and the note opens under them, staying while the pointer moves onto it. */
+.hover-text{cursor:help;text-decoration:underline dotted var(--grip);text-decoration-thickness:1px;text-underline-offset:.28em;transition:text-decoration-color var(--dur-hover) var(--ease-out)}
+.hover-text:hover,.hover-text:focus-visible{text-decoration-color:var(--text-muted)}
+.hover-text:focus-visible{outline:2px solid var(--primary);outline-offset:3px;border-radius:var(--radius-sm)}
+.hover-note{position:fixed;z-index:1200;width:max-content;max-width:min(360px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;padding:var(--space-2-5) var(--space-3-5);border:1px solid var(--border);border-radius:var(--r-md);background:var(--bg-raised);color:var(--text-2);font-size:var(--text-sm);font-weight:500;line-height:1.5;text-align:left;text-transform:none;letter-spacing:0;overflow-wrap:break-word;box-shadow:var(--shadow-md);animation:info-tip-in .15s ease-out}
+.hover-note[hidden]{display:none}
+.hover-note a{color:var(--primary-text)}
+@media (prefers-reduced-motion:reduce){.hover-text{transition:none}.hover-note{animation:none}}
 .result-mail-recipients{container:mail-students/inline-size;display:flex;flex-direction:column;gap:var(--space-3);min-width:0;min-height:0;padding:var(--space-5)}
 .result-mail-recipient-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2);min-width:0}
 .result-mail-recipient-head>span{color:var(--text-2);font-size:var(--text-sm);font-variant-numeric:tabular-nums}
@@ -1369,17 +1414,14 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
 /* Dashboard status bar: where the test stands on the left, its buttons on the
    right. A neutral card with the state's colour as a stripe down the left edge
    and a dot by the title - green live, red closed or ending, blue waiting. */
-[data-area] .schedule-banner{--state:var(--primary-fill);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3-5) var(--space-5);min-height:80px;box-sizing:border-box;margin:0 0 var(--space-4);padding:var(--space-4) var(--space-4) var(--space-4) var(--space-5);border:0;border-left:5px solid var(--state);border-radius:var(--r-lg);background:var(--bg-raised)}
+[data-area] .schedule-banner{--state:var(--primary-fill);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3-5) var(--space-5);min-height:80px;box-sizing:border-box;margin:0 0 var(--space-4);padding:var(--space-4) var(--space-5);border:1px solid color-mix(in srgb,var(--state) 45%,transparent);border-radius:var(--r-lg);background:linear-gradient(90deg,color-mix(in srgb,var(--state) 14%,var(--bg-raised)),var(--bg-raised) 60%)}
 [data-area] .schedule-banner.is-waiting{--state:var(--primary)}
 [data-area] .schedule-banner.is-live{--state:var(--ok)}
 [data-area] .schedule-banner.is-ending,[data-area] .schedule-banner.is-done{--state:var(--bad-fill)}
 [data-area] .banner-text{min-width:0;flex:1 1 280px}
 [data-area] .schedule-banner strong{display:flex;align-items:center;gap:var(--space-2);color:var(--text);font-size:var(--text-md)}
-[data-area] .schedule-banner strong::before{content:"";flex:0 0 9px;width:9px;height:9px;border-radius:var(--radius-pill);background:var(--state)}
-[data-area] .schedule-banner.is-live strong::before,[data-area] .schedule-banner.is-ending strong::before{animation:live-pulse 1.8s ease-out infinite}
+/* No dot before the status: the dot beside the test's name already says whether it is waiting, live or over. */
 [data-area] .schedule-banner .banner-text>span{display:block;margin-top:var(--space-1);color:var(--text-2);font-size:var(--text-sm)}
-@keyframes live-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--state) 70%,transparent)}70%{box-shadow:0 0 0 8px transparent}100%{box-shadow:0 0 0 0 transparent}}
-@media (prefers-reduced-motion: reduce){ [data-area] .schedule-banner strong::before{animation:none} }
 [data-area] .banner-extend{margin-top:var(--space-2-5)}
 [data-area] .banner-extend button{min-height:30px;padding:0 var(--space-3);border:0;border-radius:var(--radius-pill);background:var(--bg-input);color:var(--text);font-size:var(--text-sm)}
 [data-area] .banner-extend button:hover:not(:disabled){background:var(--border)}
@@ -1555,8 +1597,8 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
   .att-table td.att-row-action{grid-column:3;grid-row:2/span 2;align-self:end;justify-self:end}
 }
 /* "New attendance" stays on one line beside the page title. */
-.att-list-head .att-new:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-accent);box-shadow:0 4px 14px rgb(var(--accent-rgb) / .2)}
-.att-list-head .att-new:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover);color:var(--on-accent);box-shadow:0 4px 14px rgb(var(--accent-rgb) / .2)}
+.att-list-head .att-new:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-accent);box-shadow:none}
+.att-list-head .att-new:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover);color:var(--on-accent);box-shadow:none}
 .att-list-head .att-new:active:not(:disabled){background:var(--accent-pressed);border-color:var(--accent-pressed)}
 .att-list-head .button,.min-head .button{white-space:nowrap}
 
@@ -1715,14 +1757,12 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
 .page-heading{display:flex;align-items:center;gap:var(--space-1-5);min-width:0}
 .page-heading h1{min-width:0;margin:0}
 .info-tip{display:inline-flex;flex:none;vertical-align:middle}
-.info-tip-button{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:var(--radius-pill);background:none;color:var(--text-3);cursor:pointer;transition:color .15s,background .15s}
+.info-tip-button{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:var(--radius-pill);background:none;color:var(--text-3);cursor:pointer;transition:color var(--dur-hover),background var(--dur-hover)}
 .info-tip-button:hover,.info-tip-button.is-open{background:rgb(var(--primary-rgb) / .14);color:var(--primary-text)}
 .info-tip-button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 /* A row that carries an (i): a field's label, a switch's title */
 .field-label-row{display:flex;align-items:center;gap:var(--space-0-5);margin-bottom:var(--space-1-5)}
 .field-label-row .field-label{margin:0}
-.choice-line{display:flex;align-items:center;gap:var(--space-1)}
-.choice-line>.segmented{flex:1;min-width:0}
 .switch-row-text{display:inline-flex;align-items:center;gap:var(--space-0-5);min-width:0}
 /* Options and what each does, the chosen one picked out */
 .info-tip-list{display:grid;gap:var(--space-2)}
@@ -1760,7 +1800,7 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
 .analysis-mark-input .text-input{width:84px;min-height:40px;height:40px;text-align:center}
 .analysis-mark-of{color:var(--text-2);white-space:nowrap}
 .analysis-mark-quick{display:flex;gap:var(--space-1-5)}
-.analysis-mark-quick button{min-height:30px;padding:0 var(--space-3);border:1px solid var(--border);border-radius:var(--radius-pill);background:transparent;color:var(--text-2);font:inherit;font-size:var(--text-sm);font-weight:700;cursor:pointer;transition:color .15s,border-color .15s,background .15s}
+.analysis-mark-quick button{min-height:30px;padding:0 var(--space-3);border:1px solid var(--border);border-radius:var(--radius-pill);background:transparent;color:var(--text-2);font:inherit;font-size:var(--text-sm);font-weight:700;cursor:pointer;transition:color var(--dur-hover),border-color var(--dur-hover),background var(--dur-hover)}
 .analysis-mark-quick button:hover{border-color:var(--primary-fill);color:var(--text)}
 .analysis-mark-quick button.is-on{border-color:transparent;background:var(--primary-fill);color:var(--white)}
 
@@ -1769,15 +1809,15 @@ html:has(.creator-workspace){scroll-padding-top:calc(var(--creator-stuck,56px) +
 .cell-of{margin-left:var(--space-0-5);color:var(--text-3);font-size:.82em;font-weight:500}
 
 /* Upload marks: the file picked, and what could not be used */
-.upload-marks-file{position:relative;display:flex;align-items:center;justify-content:center;gap:var(--space-2-5);min-height:84px;margin:var(--space-1) 0 0;padding:var(--space-4);border:1.5px dashed var(--border);border-radius:var(--r-md);color:var(--text-2);font-weight:600;text-align:center;cursor:pointer;transition:border-color .15s,color .15s,background .15s}
+.upload-marks-file{position:relative;display:flex;align-items:center;justify-content:center;gap:var(--space-2-5);min-height:84px;margin:var(--space-1) 0 0;padding:var(--space-4);border:1.5px dashed var(--border);border-radius:var(--r-md);color:var(--text-2);font-weight:600;text-align:center;cursor:pointer;transition:border-color var(--dur-hover),color var(--dur-hover),background var(--dur-hover)}
 .upload-marks-file:hover,.upload-marks-file:focus-within{border-color:var(--primary-fill);background:rgb(var(--primary-rgb) / .06);color:var(--text)}
 .upload-marks-file input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .upload-marks-problem{margin:var(--space-3) 0 0;font-size:var(--text-base)}
 .upload-marks-problem strong{color:var(--warn)}
 .upload-marks-problem ul{max-height:150px;margin:var(--space-1-5) 0 0;padding-left:var(--space-4);overflow:auto;color:var(--text-2)}
 
-/* Results frozen: beside the test's code on its page */
-.pill.frozen-pill{display:inline-flex;align-items:center;gap:var(--space-1);padding:var(--space-0-5) var(--space-2);border-radius:var(--radius-pill);background:rgb(var(--primary-rgb) / .14);color:var(--primary-text);font-size:var(--text-xs);font-weight:700}
+/* Results frozen: a lock in a circle beside the test's code on its page, as tall as the code */
+.pill.frozen-pill{display:inline-grid;flex:0 0 auto;place-items:center;width:24px;height:24px;margin:0;padding:0;border-radius:var(--radius-pill);background:rgb(var(--primary-rgb) / .14);color:var(--primary-text)}
 
 /* ===================== Short screens, phones held sideways =====================
    A phone turned on its side is ~330-390px tall, and the test locks the page to
@@ -1871,7 +1911,7 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
      and wider under the mouse. */
   .exam-splitter-handle{
     display:block;width:5px;height:36px;margin:0;padding:0;border:0;border-radius:var(--radius-pill);background:var(--grip);
-    pointer-events:none;transition:background .15s,transform .15s;animation:exam-splitter-fade 2.8s ease-out both
+    pointer-events:none;transition:background var(--dur-hover),transform var(--dur-hover);animation:exam-splitter-fade 2.8s ease-out both
   }
   @keyframes exam-splitter-fade{0%,45%{opacity:1}100%{opacity:0}}
   @media (prefers-reduced-motion:reduce){
@@ -2042,9 +2082,10 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 .ql-switch{justify-self:start;align-self:start;width:max-content;margin:0}
 .ql-switch button:is(.is-on,[aria-checked="true"]){background:var(--accent);color:var(--on-accent)}
 .ql-switch button.is-on .segmented-count{background:rgb(var(--black-rgb) / .12)}
-.ql-create{min-height:48px;background:var(--accent);border-color:var(--accent);color:var(--on-accent);white-space:nowrap;box-shadow:0 4px 14px rgb(var(--accent-rgb) / .2)}
-.ql-create:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover);color:var(--on-accent)}
-.ql-create:active:not(:disabled){background:var(--accent-pressed);border-color:var(--accent-pressed)}
+/* Create quiz: the page's one main action, in the main blue like every other screen's (teal is for the open view). */
+.ql-create{min-height:48px;background:var(--primary-fill);border-color:var(--primary-fill);color:var(--white);white-space:nowrap;box-shadow:none}
+.ql-create:hover:not(:disabled){background:var(--primary-fill-hover);border-color:var(--primary-fill-hover);color:var(--white)}
+.ql-create:active:not(:disabled){background:var(--primary-fill-pressed);border-color:var(--primary-fill-pressed);color:var(--white)}
 @media (max-width:560px){
   .ql-controls{flex:1 1 100%;flex-wrap:wrap;gap:var(--space-2)}
   .ql-switch{display:grid;grid-template-columns:1fr 1fr;flex:1 1 auto;align-self:center;width:max-content;min-width:max-content;height:48px}
@@ -2055,7 +2096,7 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 }
 
 /* An answer sheet's download: a round green button, the same everywhere. */
-.download-round{display:inline-grid;place-items:center;flex:0 0 auto;width:42px;height:42px;padding:0;border:0;border-radius:var(--radius-pill);background:var(--ok-fill);color:var(--white);cursor:pointer;box-shadow:0 4px 12px rgb(var(--ok-rgb) / .28);transition:background .15s,transform .15s}
+.download-round{display:inline-grid;place-items:center;flex:0 0 auto;width:42px;height:42px;padding:0;border:0;border-radius:var(--radius-pill);background:var(--ok-fill);color:var(--white);cursor:pointer;box-shadow:none;transition:background var(--dur-hover),transform var(--dur-hover)}
 .download-round:hover{background:var(--ok)}
 .download-round:active{transform:scale(.95)}
 .download-round:disabled{opacity:.6;cursor:progress}
@@ -2082,7 +2123,7 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
   .my-stats dd{font-size:var(--text-xl)}
   .my-stats .my-stat-icon{display:grid}
   .card.my-list{row-gap:var(--space-3);padding:0;border:0;border-radius:0;background:none;box-shadow:none;overflow:visible}
-  .card.my-list>.my-row{min-height:84px;padding:var(--space-3-5) var(--space-4) var(--space-3-5) var(--space-4);border-radius:var(--r-lg);background:var(--bg-card);transition:background .15s}
+  .card.my-list>.my-row{min-height:84px;padding:var(--space-3-5) var(--space-4) var(--space-3-5) var(--space-4);border-radius:var(--r-lg);background:var(--bg-card);transition:background var(--dur-hover)}
   .card.my-list>.my-row+.my-row{border-top:0}
   .card.my-list>.my-row:hover{background:var(--bg-raised)}
   .my-section{margin:0 0 var(--space-6)}
@@ -2148,6 +2189,8 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 @media (min-width:900px){
   .main:has(.result-card) .result-card.has-review{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);gap:var(--space-6);width:min(100%,1040px);overflow:hidden}
   .result-card.has-review .result-review{min-height:0;max-height:calc(100dvh - 150px);margin:0;padding:0 var(--space-1) 0 0;overflow-y:auto;border:0}
+  /* The score side scrolls on its own too: with the class comparison and the feedback form open it is taller than the window. */
+  .result-card.has-review .result-summary{min-height:0;max-height:calc(100dvh - 150px);padding-right:var(--space-1);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 }
 
 /* Sign-up and password reset, one step at a time: where they are, the address
@@ -2268,6 +2311,15 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 .loc-row.is-bad{background:rgb(var(--bad-rgb) / .12)}
 .loc-row.is-bad .loc-status{color:var(--bad)}
 .loc-row.is-muted .loc-status{color:var(--text-3)}
+.loc-map{display:inline-flex;align-items:center;gap:var(--space-1);border-radius:var(--radius-sm);color:var(--primary-text);font-weight:650;text-decoration:none}
+.loc-map:hover{color:var(--text);text-decoration:underline}
+.loc-map:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.loc-map:active{color:var(--text-soft)}
+/* Patterns a faked location makes (domain/location-log.js): a red edge, and under the reading, the full width. */
+.loc-row.is-flagged{box-shadow:inset 3px 0 0 var(--mark-wrong)}
+.loc-flags{grid-column:1 / -1;display:grid;gap:var(--space-1);color:var(--bad-soft);font-size:var(--text-xs)}
+.loc-flags span{display:flex;align-items:flex-start;gap:var(--space-1-5)}
+.loc-flags svg{flex:none;margin-top:var(--space-0-5)}
 /* Phones: the row of buttons folds into one menu - the part open now, and the others to pick from. */
 @media (max-width:600px){
   .segmented.student-panel-tabs{display:none}
@@ -2287,7 +2339,7 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
   .activity-log.is-bare time{font-size:var(--text-xs)}
   /* The coordinates beside the time where they fit, under it where they do not. */
   .loc-row{display:flex;flex-wrap:wrap;gap:var(--space-1-5) var(--space-2-5);padding:var(--space-2) var(--space-2-5)}
-  .loc-row .loc-meta{flex-basis:100%}
+  .loc-row :is(.loc-meta,.loc-flags){flex-basis:100%}
   .loc-coords{padding:var(--space-0-5) var(--space-2);font-size:var(--text-xs)}
 }
 
@@ -2337,7 +2389,7 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 /* A page on its way (App.jsx): a thin line along the top - after a moment,
    so a quick switch shows nothing at all. */
 .nav-progress{position:fixed;top:0;left:0;right:0;z-index:1400;height:3px;pointer-events:none;opacity:0;background:linear-gradient(90deg,transparent,var(--primary),transparent) no-repeat;background-size:40% 100%}
-.nav-progress.is-active{opacity:1;transition:opacity .15s .12s;animation:nav-progress 1s linear infinite}
+.nav-progress.is-active{opacity:1;transition:opacity var(--dur-hover) var(--dur-press);animation:nav-progress 1s linear infinite}
 @keyframes nav-progress{from{background-position:-40% 0}to{background-position:140% 0}}
 @media (prefers-reduced-motion:reduce){.nav-progress.is-active{animation:none;background:var(--primary)}}
 
@@ -2497,12 +2549,12 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 .button.button-warning:hover:not(:disabled),.students-card .table-actions .button-warning:hover:not(:disabled){background:var(--warn);border-color:var(--warn);color:var(--bg-page);box-shadow:none}
 .button.button-danger:hover:not(:disabled),.students-card .table-actions .button-danger:hover:not(:disabled),.button.icon-button.button-danger:hover:not(:disabled),.icon-button.button-danger:hover:not(:disabled){background:var(--bad-fill);border-color:var(--bad-fill);color:var(--white);box-shadow:none}
 .button.button-unblock:hover:not(:disabled),.students-card .table-actions .button-unblock:hover:not(:disabled){background:var(--ok-fill);border-color:var(--ok);color:var(--white);box-shadow:none}
-.button.button-view:active:not(:disabled){background:rgb(var(--primary-rgb) / .06);border-color:var(--primary-text);color:var(--primary-text);box-shadow:0 0 0 3px rgb(var(--primary-rgb) / .22),0 0 14px rgb(var(--primary-rgb) / .28)}
-.button.button-warning:active:not(:disabled),.students-card .table-actions .button-warning:active:not(:disabled){background:rgb(var(--warn-rgb) / .06);border-color:var(--warn);color:var(--warn);box-shadow:0 0 0 3px rgb(var(--warn-rgb) / .2),0 0 14px rgb(var(--warn-rgb) / .26)}
-.button.button-danger:active:not(:disabled),.students-card .table-actions .button-danger:active:not(:disabled),.button.icon-button.button-danger:active:not(:disabled),.icon-button.button-danger:active:not(:disabled){background:rgb(var(--bad-rgb) / .06);border-color:var(--bad);color:var(--bad);box-shadow:0 0 0 3px rgb(var(--bad-rgb) / .2),0 0 14px rgb(var(--bad-rgb) / .26)}
-.button.button-unblock:active:not(:disabled),.students-card .table-actions .button-unblock:active:not(:disabled){background:rgb(var(--ok-rgb) / .06);border-color:var(--ok);color:var(--ok-text);box-shadow:0 0 0 3px rgb(var(--ok-rgb) / .2),0 0 14px rgb(var(--ok-rgb) / .26)}
+.button.button-view:active:not(:disabled){background:rgb(var(--primary-rgb) / .06);border-color:var(--primary-text);color:var(--primary-text);box-shadow:0 0 0 3px rgb(var(--primary-rgb) / .22)}
+.button.button-warning:active:not(:disabled),.students-card .table-actions .button-warning:active:not(:disabled){background:rgb(var(--warn-rgb) / .06);border-color:var(--warn);color:var(--warn);box-shadow:0 0 0 3px rgb(var(--warn-rgb) / .2)}
+.button.button-danger:active:not(:disabled),.students-card .table-actions .button-danger:active:not(:disabled),.button.icon-button.button-danger:active:not(:disabled),.icon-button.button-danger:active:not(:disabled){background:rgb(var(--bad-rgb) / .06);border-color:var(--bad);color:var(--bad);box-shadow:0 0 0 3px rgb(var(--bad-rgb) / .2)}
+.button.button-unblock:active:not(:disabled),.students-card .table-actions .button-unblock:active:not(:disabled){background:rgb(var(--ok-rgb) / .06);border-color:var(--ok);color:var(--ok-text);box-shadow:0 0 0 3px rgb(var(--ok-rgb) / .2)}
 @media (prefers-reduced-motion:no-preference){
-  .button-view,.button-warning,.button-danger,.button-unblock{transition:background .15s,border-color .15s,color .15s,box-shadow .2s}
+  .button-view,.button-warning,.button-danger,.button-unblock{transition:background var(--dur-hover),border-color var(--dur-hover),color var(--dur-hover),box-shadow var(--dur-hover)}
 }
 
 /* A person in the Users list: name and details, and - where the list is
@@ -2565,7 +2617,7 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 @supports selector(::-webkit-scrollbar){
   .auto-hide-scrollbar,.auto-hide-scrollbar[data-scroll-active="true"]{scrollbar-width:auto;scrollbar-color:auto}
   .auto-hide-scrollbar::-webkit-scrollbar{width:5px;height:5px;background:transparent}
-  .auto-hide-scrollbar::-webkit-scrollbar-thumb{min-width:28px;min-height:28px;border:0;border-radius:var(--radius-pill);background:transparent;box-shadow:none;transition:background-color .2s}
+  .auto-hide-scrollbar::-webkit-scrollbar-thumb{min-width:28px;min-height:28px;border:0;border-radius:var(--radius-pill);background:transparent;box-shadow:none;transition:background-color var(--dur-hover)}
   .auto-hide-scrollbar[data-scroll-active="true"]::-webkit-scrollbar-thumb{background:var(--primary)}
   .auto-hide-scrollbar::-webkit-scrollbar-track,.auto-hide-scrollbar::-webkit-scrollbar-corner{border:0;background:transparent;box-shadow:none}
   .auto-hide-scrollbar::-webkit-scrollbar-button{display:none;width:0;height:0}
@@ -2784,16 +2836,33 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
    of panels that each grow with their own content (TestOverview.jsx). */
 
 /* Header: a smaller title, the code as a chip, one centre line with the tabs. */
-[data-area] .dashboard-head{align-items:center;padding-bottom:var(--space-3-5)}
-.dashboard-heading{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:center;gap:var(--space-3);flex:1 1 320px;min-width:0}
-.dashboard-back{display:grid;place-items:center;width:44px;height:44px;padding:0;border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text-soft);cursor:pointer;transition:background .15s,border-color .15s,color .15s}
-.dashboard-back:hover,.dashboard-back:focus-visible{background:var(--primary-text);border-color:var(--primary-text);color:var(--on-accent)}
-.dashboard-back:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+/* The strip is pulled up flush under the site bar (base.css), so it keeps its own room above the title. */
+[data-area] .dashboard-head{align-items:flex-start;padding-top:var(--space-4);padding-bottom:var(--space-3-5)}
+/* The way back: a small "← Quizzes" over the title, not a column beside it, so the title starts at the
+   page's edge (the arrow lines up with its dot, its padding hanging out to the left). The test's facts -
+   frozen, its code, the (i) and the date - share that line after a hairline, so the title is the only
+   line under it; a narrow phone wraps them under the way back. */
+.dashboard-heading{display:flex;flex-direction:column;gap:var(--space-1);flex:1 1 320px;min-width:0}
+/* In this column its own flex-basis (320px, for the row it once sat in) would be a height: its content's instead. */
+[data-area] .dashboard-heading>.dashboard-head-copy{flex:0 0 auto}
+[data-area] .dashboard-topline{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-3);min-width:0;min-height:30px}
+.dashboard-topline-sep{flex:none;width:1px;height:16px;background:var(--border-strong)}
+.dashboard-back{display:inline-flex;align-items:center;gap:var(--space-1);margin-left:calc(var(--space-1-5) * -1);padding:var(--space-0-5) var(--space-1-5);border:0;border-radius:var(--radius-pill);background:transparent;color:var(--text-muted);font:inherit;font-size:var(--text-sm);font-weight:600;line-height:1.5;cursor:pointer;transition:background-color var(--dur-hover),color var(--dur-hover)}
+.dashboard-back:hover{background:rgb(var(--primary-rgb) / .12);color:var(--primary-text)}
+.dashboard-back:active{background:rgb(var(--primary-rgb) / .2);color:var(--primary-text)}
+.dashboard-back:focus-visible{outline:2px solid var(--primary-text);outline-offset:2px;color:var(--primary-text)}
 @media (prefers-reduced-motion:reduce){.dashboard-back{transition:none}}
 [data-area] .dashboard-head h1{min-width:0;margin:0;font-size:clamp(1.35rem,1.9vw,1.75rem);line-height:1.25;overflow-wrap:anywhere}
-[data-area] .dashboard-head-copy{align-items:center;gap:var(--space-1-5) var(--space-3)}
-[data-area] .dashboard-head h1 .status-dot{margin-top:0;align-self:center}
+/* The title alone under the top line (the code, the (i) and the date are on that line). */
+[data-area] .dashboard-head-copy{align-items:center}
+[data-area] .dashboard-head-copy h1{flex:1 1 100%}
+/* Level with the title's first line, however many lines a long title wraps to. */
+[data-area] .dashboard-head h1 .status-dot{margin-top:.38em;align-self:flex-start}
 [data-area] .dash-code{display:inline-flex;align-items:center;height:24px;padding:0 var(--space-2);border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--bg-card);color:var(--text-2);font-size:var(--text-xs);letter-spacing:.04em}
+/* Level with the title (the heading's last line), not with the line over it. */
+[data-area] .dashboard-section-nav{align-self:flex-end;margin-top:0}
+/* Beside the title (wider than a tablet): the title's row as tall as the switch, so the two are centred on each other. */
+@media (min-width:1025px){[data-area] .dashboard-head-copy{min-height:var(--control-height)}}
 /* Beside the code on the Analysis tab: an (i) with the test's details on a click, then the date it was held
    (HeaderLine in AnalysisSection.jsx). */
 [data-area] .dash-meta{display:flex;align-items:center;min-width:0}
@@ -2812,11 +2881,22 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 [data-area] .overview-panel .schedule-banner strong{font-size:var(--text-md)}
 .ov-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2-5);margin-left:auto}
 .ov-actions>.button{height:40px;min-height:40px;padding:0 var(--space-4);gap:var(--space-2);font-size:var(--text-base);white-space:nowrap}
-.ov-actions .action-menu .icon-button{width:40px;min-width:40px;height:40px;min-height:40px;background:transparent;border:1px solid var(--border);color:var(--text-2);box-shadow:none}
-.ov-actions .action-menu .icon-button:hover:not(:disabled){background:var(--bg-raised);border-color:var(--border-strong);color:var(--text)}
+.ov-actions .action-menu .icon-button,
+.students-toolbar .controls .action-menu .icon-button{width:40px;min-width:40px;height:40px;min-height:40px;padding:0;background:transparent;border:1px solid var(--border);color:var(--text-2);box-shadow:none}
+.ov-actions .action-menu .icon-button,.students-toolbar .controls .action-menu .icon-button{transition:background var(--dur-hover) var(--ease-out),border-color var(--dur-hover) var(--ease-out),color var(--dur-hover) var(--ease-out),box-shadow var(--dur-hover) var(--ease-out)}
+/* Most of a test's actions, and of its results', live in ⋮: it lights up blue on hover, and stays lit while open. */
+.ov-actions .action-menu .icon-button:hover:not(:disabled),
+.ov-actions .action-menu .icon-button[aria-expanded="true"],
+.students-toolbar .controls .action-menu .icon-button:hover:not(:disabled),
+.students-toolbar .controls .action-menu .icon-button[aria-expanded="true"]{background:rgb(var(--primary-rgb) / .12);border-color:var(--primary);color:var(--primary-text);box-shadow:var(--glow-primary)}
+.ov-actions .action-menu .icon-button:active:not(:disabled),
+.students-toolbar .controls .action-menu .icon-button:active:not(:disabled){background:rgb(var(--primary-rgb) / .2);box-shadow:none}
 @container (max-width:560px){
   .ov-actions{width:100%;margin-left:0}
   .ov-actions>.ov-primary{flex:1 1 auto;justify-content:center}
+  /* Only ⋮ left (a finished test): it stays in the corner beside the status, not on a row of its own. */
+  .banner-text:has(+ .ov-actions>.action-menu:only-child){flex:1 1 0;min-width:0}
+  .ov-actions:has(>.action-menu:only-child){width:auto;align-self:flex-start}
 }
 @container (max-width:340px){
   .ov-actions>.ov-edit{width:40px;min-width:40px;padding:0;border-radius:var(--radius-pill);justify-content:center}
@@ -2963,7 +3043,7 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 .ov-spread{display:grid;gap:var(--space-1-5);margin:0}
 .ov-spread-plot{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));align-items:end;height:118px;padding-top:var(--space-4);border-bottom:1px solid var(--border)}
 .ov-spread-col{position:relative;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;outline:none}
-.ov-spread-bar{display:block;width:min(24px,72%);background:var(--primary);border-radius:var(--radius-sm) var(--radius-sm) 0 0;transition:background .15s}
+.ov-spread-bar{display:block;width:min(24px,72%);background:var(--primary);border-radius:var(--radius-sm) var(--radius-sm) 0 0;transition:background var(--dur-hover)}
 .ov-spread-label{margin-bottom:var(--space-0-5);color:var(--text-2);font-size:var(--text-xs);font-weight:650}
 .ov-spread-col:hover .ov-spread-bar{background:var(--primary-text)}
 .ov-spread-col:focus-visible .ov-spread-bar{outline:2px solid var(--text);outline-offset:2px}
@@ -3071,16 +3151,16 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 .an-filters .an-views{height:38px;box-sizing:border-box;margin-right:var(--space-1-5);background:var(--bg-page);border-color:var(--bg-input);box-shadow:inset 0 1px 2px rgb(var(--black-rgb) / .35)}
 .an-filters .an-views::after{content:"";align-self:center;width:1px;height:24px;margin:0 calc(var(--space-2-5) * -1) 0 var(--space-3);background:var(--border)}
 .an-filters .an-views button{min-height:30px;padding:0 var(--space-4);font-size:var(--text-base);font-weight:750}
-.an-filters .an-views button svg{color:var(--text-3);transition:color .15s}
+.an-filters .an-views button svg{color:var(--text-3);transition:color var(--dur-hover)}
 .an-filters .an-views button:hover:not([aria-pressed="true"]){background:rgb(var(--white-rgb) / .06);color:var(--text)}
 .an-filters .an-views button:hover:not([aria-pressed="true"]) svg{color:var(--text-2)}
-.an-filters .an-views button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);box-shadow:0 2px 10px rgb(var(--accent-rgb) / .45)}
+.an-filters .an-views button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);box-shadow:var(--shadow-sm)}
 .an-filters .an-views button[aria-pressed="true"]:hover{background:var(--accent-hover);color:var(--on-accent)}
 .an-filters .an-views button[aria-pressed="true"]:active{background:var(--accent-pressed);color:var(--on-accent)}
 .an-filters .an-views button[aria-pressed="true"] svg{color:var(--on-accent)}
-.an-views button{display:inline-flex;align-items:center;gap:var(--space-1-5);min-height:30px;padding:0 var(--space-4);border:0;border-radius:var(--radius-pill);background:transparent;color:var(--text-2);font:inherit;font-size:var(--text-sm);font-weight:700;white-space:nowrap;cursor:pointer;transition:background .15s,color .15s}
+.an-views button{display:inline-flex;align-items:center;gap:var(--space-1-5);min-height:30px;padding:0 var(--space-4);border:0;border-radius:var(--radius-pill);background:transparent;color:var(--text-2);font:inherit;font-size:var(--text-sm);font-weight:700;white-space:nowrap;cursor:pointer;transition:background var(--dur-hover),color var(--dur-hover)}
 .an-views button:hover{color:var(--text)}
-.an-views button[aria-pressed="true"]{background:var(--primary-fill);color:var(--white);box-shadow:0 2px 8px rgb(var(--primary-rgb) / .35)}
+.an-views button[aria-pressed="true"]{background:var(--primary-fill);color:var(--white);box-shadow:var(--shadow-sm)}
 .an-views button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 
 /* Questions: a large window (a sheet on a phone) - quick picks, a small tile
@@ -3132,11 +3212,11 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 .an-qgroup h3{display:flex;align-items:baseline;gap:var(--space-2);margin:0;color:var(--text-2);font-size:var(--text-xs);font-weight:750;letter-spacing:.05em;text-transform:uppercase}
 .an-qgroup h3 span{color:var(--text-3);font-weight:650;letter-spacing:0;text-transform:none}
 .an-qgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:var(--space-2)}
-.an-qtile{position:relative;display:grid;justify-items:center;align-content:center;gap:var(--space-0-5);min-width:0;min-height:68px;padding:var(--space-6) var(--space-1-5) var(--space-2);-webkit-tap-highlight-color:transparent;border:1.5px solid var(--border);border-radius:var(--radius-md);background:var(--bg-input);color:var(--text-3);font:inherit;cursor:pointer;opacity:.7;transition:border-color .12s,background .12s,opacity .12s,transform .12s}
+.an-qtile{position:relative;display:grid;justify-items:center;align-content:center;gap:var(--space-0-5);min-width:0;min-height:68px;padding:var(--space-6) var(--space-1-5) var(--space-2);-webkit-tap-highlight-color:transparent;border:1.5px solid var(--border);border-radius:var(--radius-md);background:var(--bg-input);color:var(--text-3);font:inherit;cursor:pointer;opacity:.7;transition:border-color var(--dur-press),background var(--dur-press),opacity var(--dur-press),transform var(--dur-press)}
 .an-qtile b{color:var(--text);font-size:var(--text-md);font-weight:750;line-height:1.1}
 .an-qtile small{font-size:var(--text-xs);font-weight:650;font-variant-numeric:tabular-nums}
 .an-qtile.is-on{border-color:var(--primary);background:rgb(var(--primary-rgb) / .2);color:var(--answer-text);opacity:1}
-.an-qtile:hover,.an-qtile.is-reading{border-color:var(--primary-text);opacity:1;transform:translateY(-1px)}
+.an-qtile:hover,.an-qtile.is-reading{border-color:var(--primary-text);opacity:1}
 .an-qtile:focus-visible{outline:2px solid var(--primary);outline-offset:2px;opacity:1}
 .an-qtile-box{position:absolute;top:6px;left:6px;display:grid;place-items:center;width:15px;height:15px;border:1.5px solid var(--border-strong);border-radius:var(--radius-sm);color:var(--white)}
 .an-qtile.is-on .an-qtile-box{border-color:var(--primary);background:var(--primary)}
@@ -3152,6 +3232,138 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 .an-qread .an-qread-prompt{margin-top:var(--space-1-5);color:var(--text);font-size:var(--text-base);line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
 .an-qread .an-qread-facts{margin-top:var(--space-1-5);color:var(--text-3);font-size:var(--text-xs);line-height:1.45}
 .an-qread-hint{color:var(--text-3);font-size:var(--text-base);line-height:1.5}
+/* The search at the top of the Students and Questions pickers: it narrows the list, not what counts. */
+.an-panel-search{flex:none;margin:var(--space-3) var(--space-4) 0}
+.an-panel-empty{margin:var(--space-3) 0;color:var(--text-muted);font-size:var(--text-base)}
+/* The Students picker (StudentPicker): one size whatever it shows - the search and Sort over it, the filters on
+   the left (as Filter the charts has them), the students on the right under their column heads. */
+.filter-panel.an-qpanel.an-spanel.is-dialog{width:min(980px,calc(100vw - 32px));height:min(720px,calc(100dvh - 48px));max-height:none}
+.an-spanel{--sp-cols:18px 30px minmax(0,1fr) 52px 76px 44px 52px 84px}
+.an-sp-bar{flex:none;display:flex;align-items:center;gap:var(--space-2);padding:var(--space-3) var(--space-4)}
+.an-sp-bar .an-panel-search{flex:1 1 auto;margin:0}
+.an-sp-bar .an-panel-search .text-input{height:40px;min-height:40px}
+.an-sp-bar .choice-trigger{height:40px}
+.an-sp-filter-toggle{display:none;align-items:center;gap:var(--space-1-5);height:40px;padding:0 var(--space-3-5);border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--bg-input);color:var(--text);font:inherit;font-size:var(--text-sm);font-weight:700;cursor:pointer}
+.an-sp-filter-toggle:hover{border-color:var(--border-strong);background:var(--secondary-fill)}
+.an-sp-filter-toggle:active{background:var(--secondary-fill-hover)}
+.an-sp-filter-toggle:focus-visible{outline:2px solid var(--primary-text);outline-offset:2px}
+.an-sp-filter-toggle.is-active,.an-sp-filter-toggle[aria-pressed="true"]{border-color:var(--primary);background:rgb(var(--primary-rgb) / .14)}
+.an-sp-filter-count{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 var(--space-1);border-radius:var(--radius-pill);background:var(--primary-fill);color:var(--white);font-size:var(--text-xs)}
+.an-sp-body{flex:1 1 auto;display:grid;grid-template-columns:288px minmax(0,1fr);min-height:0;border-top:1px solid var(--border)}
+
+/* The filters: a column of their own, scrolling on its own. */
+.an-sp-filters{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--space-3) var(--space-3) var(--space-4) var(--space-4);border-right:1px solid var(--border);scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+.an-sp-filters-head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);margin-bottom:var(--space-2-5)}
+.an-sp-filters-head strong{color:var(--text);font-size:var(--text-base);font-weight:750}
+.an-sp-reset{min-height:28px;padding:0 var(--space-2-5);border:0;border-radius:var(--radius-pill);background:transparent;color:var(--primary-text);font:inherit;font-size:var(--text-sm);font-weight:700;cursor:pointer}
+.an-sp-reset:hover:not(:disabled){background:rgb(var(--primary-rgb) / .12)}
+.an-sp-reset:active:not(:disabled){background:rgb(var(--primary-rgb) / .2)}
+.an-sp-reset:focus-visible{outline:2px solid var(--primary-text);outline-offset:1px}
+.an-sp-reset:disabled{color:var(--text-muted);cursor:default}
+.an-sp-filters .an-range{grid-template-columns:minmax(0,1fr);gap:var(--space-2-5) 0;padding-bottom:var(--space-3);border-bottom:1px solid var(--border)}
+/* The Filter heading and the ranges inset as the groups' headings and boxes are, so all start on one edge. */
+.an-sp-filters-head,.an-sp-filters .an-range{padding-left:var(--space-2-5);padding-right:var(--space-2-5)}
+.an-sp-filters .an-span{padding:0}
+/* Each range on one line in this column: the boxes and Min / Max a little narrower than in Filter the charts. */
+.an-sp-filters .an-span-row{flex-wrap:nowrap;gap:var(--space-1-5)}
+.an-sp-filters .an-span-end{gap:var(--space-1)}
+.an-sp-filters .an-span-end .text-input{width:68px;padding:0 var(--space-1)}
+.an-sp-filters .an-span-fill{width:40px}
+.an-sp-filters .an-span+.an-span{padding:var(--space-2-5) 0 0;border-left:0;border-top:1px solid var(--border)}
+.an-sp-filters .filter-group{padding:var(--space-2-5) 0 var(--space-1);border-bottom:1px solid var(--border)}
+.an-sp-filters .filter-group:last-of-type{border-bottom:0}
+.an-sp-dot{flex:none;width:10px;height:10px;margin:0 var(--space-0-5);border-radius:var(--radius-pill)}
+.an-sp-show{display:none}
+
+/* The students: the quick picks, the column heads, the list (the ticked, then the rest, each headed). */
+.an-sp-main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.an-qpanel-quick.an-sp-picks{flex:none;padding:var(--space-3) var(--space-4) var(--space-2)}
+.an-sp-cols{flex:none;display:grid;grid-template-columns:var(--sp-cols);align-items:center;column-gap:var(--space-3);margin:0 var(--space-4);padding:var(--space-1) var(--space-2-5) var(--space-1-5);border-bottom:1px solid var(--border)}
+.an-sp-col{min-width:0;padding:0;border:0;background:transparent;color:var(--text-muted);font:inherit;font-size:var(--text-xs);font-weight:750;letter-spacing:.05em;text-align:left;text-transform:uppercase;white-space:nowrap}
+.an-sp-col.is-pad{grid-column:span 2}
+.an-sp-col:is(.is-marks,.is-score,.is-rank,.is-time,.is-flags){text-align:right}
+button.an-sp-col{cursor:pointer;border-radius:var(--radius-sm);transition:color var(--dur-hover) var(--ease-out)}
+button.an-sp-col:hover{color:var(--text)}
+button.an-sp-col:active{color:var(--text-soft)}
+button.an-sp-col.is-on{color:var(--primary-text)}
+button.an-sp-col:focus-visible{outline:2px solid var(--primary-text);outline-offset:2px}
+.an-sp-list{display:grid;align-content:start;gap:var(--space-0-5);padding-top:0}
+[data-area] .an-sp-row,.an-sp-row{display:grid;grid-template-columns:var(--sp-cols);align-items:center;column-gap:var(--space-3);min-height:50px;padding:var(--space-1-5) var(--space-2-5);border:0;border-radius:var(--radius-sm);background:transparent}
+.an-sp-row:hover,.an-sp-row.is-on:hover{background:var(--bg-hover)}
+.an-sp-row:active{background:var(--bg-input)}
+.an-sp-row.is-on{background:transparent}
+.an-sp-row:has(input:focus-visible){outline:2px solid var(--primary-text);outline-offset:-2px}
+.an-sp-row .person-avatar{width:30px;height:30px;font-size:var(--text-xs)}
+.an-sp-who{display:grid;min-width:0;gap:var(--space-0-5)}
+.an-sp-name{min-width:0;overflow:hidden;color:var(--text);font-size:var(--text-base);font-weight:650;text-overflow:ellipsis;white-space:nowrap}
+.an-sp-id{color:var(--text-muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums}
+.an-sp-marks,.an-sp-rank,.an-sp-time{color:var(--text-soft);font-size:var(--text-sm);font-weight:650;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.an-sp-mark{display:inline-flex;align-items:center;justify-content:flex-end;gap:var(--space-1-5);color:var(--text);font-size:var(--text-sm);font-weight:750;font-variant-numeric:tabular-nums;white-space:nowrap}
+.an-sp-mark i{flex:none;width:8px;height:8px;border-radius:var(--radius-pill)}
+.an-sp-flags{display:flex;justify-content:flex-end;min-width:0}
+/* The rank list's flags are made for its light sheet: on this dark window, the theme's warning and danger. */
+.an-sp-flags .an-flag{background:rgb(var(--warn-rgb) / .14);color:var(--warn)}
+.an-sp-flags .an-flag.is-locked{background:rgb(var(--bad-rgb) / .12);color:var(--bad)}
+.an-sp-flags .an-flags-none{color:var(--text-muted)}
+/* Ticked, then Not ticked: each heading stays at the top of the list while its students scroll under it. */
+.an-sp-group{position:sticky;top:0;z-index:1;margin:0;padding:var(--space-2-5) var(--space-2-5) var(--space-1-5);background:var(--bg-raised);color:var(--text-muted);font-size:var(--text-xs);font-weight:750;letter-spacing:.05em;text-transform:uppercase}
+.an-sp-list .an-panel-empty{display:grid;justify-items:start;gap:var(--space-2);padding:var(--space-4) var(--space-2-5)}
+.an-sp-list .an-panel-empty p{margin:0}
+
+/* Narrower: time taken and flags give way, so the names keep their room. */
+@media (max-width:1000px){
+  .an-spanel{--sp-cols:18px 30px minmax(0,1fr) 52px 76px 44px}
+  .an-sp-cols :is(.is-time,.is-flags),.an-sp-row :is(.an-sp-time,.an-sp-flags){display:none}
+}
+/* A tablet or phone: the filters are a view of their own behind Filters; the list keeps the name and the score. */
+@media (max-width:760px){
+  .an-sp-filter-toggle{display:inline-flex}
+  .an-sp-body{grid-template-columns:minmax(0,1fr)}
+  .an-sp-filters{display:none;border-right:0}
+  .an-spanel.is-filtering .an-sp-filters{display:block}
+  .an-spanel.is-filtering .an-sp-main{display:none}
+  .an-sp-show{display:flex;justify-content:center;width:100%;margin-top:var(--space-3)}
+  .an-spanel{--sp-cols:18px 30px minmax(0,1fr) 76px}
+  .an-sp-cols :is(.is-marks,.is-rank),.an-sp-row :is(.an-sp-marks,.an-sp-rank){display:none}
+}
+@media (max-width:560px){
+  .filter-panel.an-qpanel.an-spanel.is-dialog{width:100%;height:min(92dvh,calc(100dvh - 12px))}
+  .an-sp-bar{flex-wrap:wrap}
+  .an-sp-bar .an-panel-search{flex:1 1 100%}
+  .an-sp-bar .choice-menu{flex:1 1 auto}
+  .an-sp-bar .choice-trigger{width:100%}
+}
+
+/* A choice of one drawn as the app's menus (ChoiceMenu): the button names what it sets and what is chosen. */
+.choice-menu{min-width:0}
+.choice-trigger{display:inline-flex;align-items:center;gap:var(--space-1-5);min-width:0;max-width:100%;height:32px;padding:0 var(--space-2-5) 0 var(--space-3);border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--bg-input);color:var(--text);font:inherit;font-size:var(--text-sm);cursor:pointer;transition:border-color var(--dur-hover) var(--ease-out),background-color var(--dur-hover) var(--ease-out)}
+.choice-trigger:hover{border-color:var(--border-strong);background:var(--secondary-fill)}
+.choice-trigger:active{background:var(--secondary-fill-hover)}
+.choice-trigger:focus-visible{outline:2px solid var(--primary-text);outline-offset:2px}
+.choice-trigger[aria-expanded="true"]{border-color:var(--primary)}
+.choice-label{flex:none;color:var(--text-muted);font-weight:650}
+.choice-value{min-width:0;overflow:hidden;font-weight:750;text-overflow:ellipsis;white-space:nowrap}
+.choice-trigger svg{flex:none;margin-left:auto;color:var(--text-muted);transition:transform var(--dur-hover) var(--ease-out)}
+.choice-trigger[aria-expanded="true"] svg{transform:rotate(180deg)}
+/* A choice that narrows the list: lit, as a filter that is on. */
+.choice-menu.is-active .choice-trigger{border-color:var(--primary);background:rgb(var(--primary-rgb) / .14)}
+.choice-menu.is-active .choice-value{color:var(--primary-text)}
+/* On the blue wash the quiet grey falls under 4.5:1 (4.26): its word one step lighter. */
+.choice-menu.is-active .choice-label{color:var(--text-soft)}
+.menu-items.choice-list{z-index:1101;min-width:210px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+.choice-group+.choice-group{margin-top:var(--space-1);padding-top:var(--space-1);border-top:1px solid var(--glass-edge)}
+.choice-group-label{margin:var(--space-1-5) var(--space-3) var(--space-1);color:var(--text-muted);font-size:var(--text-xs);font-weight:750;letter-spacing:.05em;text-transform:uppercase}
+.choice-list button.is-chosen{color:var(--primary-text);font-weight:750}
+.choice-list button:focus-visible{outline:2px solid var(--primary-text);outline-offset:-2px}
+.choice-check{display:inline-grid;flex:none;place-items:center;width:16px}
+@media (prefers-reduced-motion:reduce){.choice-trigger,.choice-trigger svg{transition:none}}
+
+/* Beside the chip of a bar or band picked: List them (in the rank list). After the chips: how many are shown, and Clear all. */
+.an-chip-link,.an-shown-clear{display:inline-flex;align-items:center;gap:var(--space-1);min-height:28px;padding:0 var(--space-2);border:0;border-radius:var(--radius-pill);background:transparent;color:var(--primary-text);font:inherit;font-size:var(--text-sm);font-weight:700;white-space:nowrap;cursor:pointer;transition:background-color var(--dur-hover) var(--ease-out)}
+.an-chip-link:hover,.an-shown-clear:hover{background:rgb(var(--primary-rgb) / .12)}
+.an-chip-link:active,.an-shown-clear:active{background:rgb(var(--primary-rgb) / .2)}
+.an-chip-link:focus-visible,.an-shown-clear:focus-visible{outline:2px solid var(--primary-text);outline-offset:1px}
+.an-shown{display:inline-flex;align-items:center;gap:var(--space-1);color:var(--text-muted);font-size:var(--text-sm);white-space:nowrap}
 @media (max-width:560px){
   .filter-panel.an-qpanel.is-dialog{width:100%;max-height:min(90vh,calc(100dvh - 24px))}
   .an-qpanel-quick{padding:var(--space-2-5) var(--space-3-5) var(--space-1-5)}
@@ -3202,13 +3414,18 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 }
 .an-donut text{pointer-events:none}
 /* Pointing at a band: its slice thickens, the others fade, its legend line lights up. */
-.an-slice{transition:opacity .15s,stroke-width .15s;cursor:pointer}
+.an-slice{transition:opacity var(--dur-hover),stroke-width var(--dur-hover);cursor:pointer}
 .an-donut.is-pointing .an-slice:not(.is-on){opacity:.32}
-.an-legend li{border-radius:var(--radius-sm);transition:background .12s,opacity .12s}
+/* A band's students who are unticked: the faint end of its slice. */
+.an-slice.is-unticked{opacity:.28}
+.an-legend li{border-radius:var(--radius-sm);transition:background var(--dur-press),opacity var(--dur-press)}
 .an-legend li:not(.is-empty){cursor:default}
 .an-legend li.is-on{background:var(--bg-raised);color:var(--text)}
-.an-donut.is-pointing .an-legend li:not(.is-on){opacity:.5}
-.an-donut-word{transition:fill .12s}
+/* The other bands step back by their dot and a quieter grey, never by fading their words below 4.5:1
+   (a band picked keeps this on screen, not just while pointing). */
+.an-donut.is-pointing .an-legend li:not(.is-on) i{opacity:.35}
+.an-donut.is-pointing .an-legend li:not(.is-on),.an-donut.is-pointing .an-legend li:not(.is-on) .an-legend-count{color:var(--text-muted)}
+.an-donut-word{transition:fill var(--dur-press)}
 .an-donut.is-pointing .an-donut-word{fill:var(--text-2);font-weight:650}
 .an-donut-total{fill:var(--text);font-size:var(--text-2xl);font-weight:650}
 .an-donut-word{fill:var(--text-3);font-size:var(--text-xs)}
@@ -3291,7 +3508,6 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 .an-bars .ov-spread-col:focus-visible{outline:none}
 .an-bars .ov-spread-col:focus-visible .ov-spread-bar{outline:2px solid var(--primary);outline-offset:2px}
 .an-bars .ov-spread-bar.is-zero{height:2px;background:var(--border-strong);border-radius:0}
-.an-bars.has-pick .ov-spread-col:not(.is-picked) .ov-spread-bar{opacity:.35}
 .an-bars .ov-spread-col.is-picked .ov-spread-bar{box-shadow:0 0 0 2px var(--text)}
 .an-bars .ov-spread-col.is-picked .ov-spread-label{color:var(--text)}
 /* A bar's number over the average and median lines, never crossed by them. */
@@ -3317,7 +3533,7 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 .an-qbar:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .an-qbar-value{color:var(--text);font-size:var(--text-sm);font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
 .an-qbar-track{display:block;height:min(16px,42%);min-height:10px;border-radius:var(--radius-pill);background:var(--bg-raised);overflow:hidden}
-.an-qbar-fill{display:block;height:100%;border-radius:var(--radius-pill);background:var(--primary);transition:width .2s,filter .12s}
+.an-qbar-fill{display:block;height:100%;border-radius:var(--radius-pill);background:var(--primary);transition:width var(--dur-hover),filter var(--dur-press)}
 .an-qbar:hover .an-qbar-fill{filter:brightness(1.12) saturate(1.1)}
 .an-qlegend{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-3);margin:0 0 0 auto;padding:0;list-style:none;color:var(--text-3);font-size:var(--text-xs);font-weight:650}
 .an-qlegend li{display:inline-flex;align-items:center;gap:var(--space-1);white-space:nowrap}
@@ -3546,8 +3762,9 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 .an-filters .filter-trigger{width:auto;min-width:0;max-width:none;aspect-ratio:1;padding:0;gap:0;justify-content:center;border-radius:var(--radius-pill)}
 .an-filters .filter-trigger :is(.toolbar-text,.toolbar-chevron){display:none}
 .an-filters .filter-trigger-badge{display:block}
-/* Every search beside round buttons is a pill too: the Tests page, a test's Students and Results, the student window. */
-.an-search .text-input,.ql-search .text-input,.students-toolbar .search-field .text-input,.student-picker .text-input{border-radius:var(--radius-pill)}
+/* Every search is a pill, like the round buttons beside it: the Tests page, a test's Students and Results,
+   the student window, Attendance and its sessions, Users and adding a student. */
+.an-search .text-input,.ql-search .text-input,.search-field .text-input,.student-picker .text-input{border-radius:var(--radius-pill)}
 @media (max-width:760px){
   .an-search{flex:1 1 0;min-width:0}
 }
@@ -3634,6 +3851,9 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
   .an-sheet .an-table :is(.an-col-q,.an-cell,.an-col-time,.an-col-flags){display:none}
   .an-sheet .an-table .an-col-more{display:table-cell}
   .an-sheet .an-table .an-sticky{position:static}
+  /* Nothing is pinned sideways (the columns fit), but the header row stays on top as the list scrolls - the
+     whole row: pinned alone, the arrow column's grey heading floated over the first row's arrow. */
+  .an-sheet .an-table thead th,.an-sheet .an-table thead th.an-sticky{position:sticky;top:0;left:auto}
   .an-sheet .an-table .an-col-rank{width:52px;min-width:0}
   .an-sheet .an-table .an-col-name{width:auto;min-width:0;max-width:none}
   .an-sheet .an-table .an-col-total{width:96px;min-width:0}
@@ -3679,13 +3899,13 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
 /* Like the other outlined buttons: filled yellow under the pointer, a brighter outline with a glow while pressed, one size throughout. */
 .button.result-open.is-review{background:transparent;border:1px solid var(--gold);color:var(--gold);box-shadow:none}
 .button.result-open.is-review:hover:not(:disabled){background:var(--gold);border-color:var(--gold);color:var(--bg-page)}
-.button.result-open.is-review:active:not(:disabled){background:rgb(var(--gold-rgb) / .06);border-color:var(--gold-text);color:var(--gold-text);box-shadow:0 0 0 3px rgb(var(--gold-rgb) / .2),0 0 14px rgb(var(--gold-rgb) / .26)}
+.button.result-open.is-review:active:not(:disabled){background:rgb(var(--gold-rgb) / .06);border-color:var(--gold-text);color:var(--gold-text);box-shadow:0 0 0 3px rgb(var(--gold-rgb) / .2)}
 .button.result-open.is-review:focus-visible{outline:2px solid var(--gold-text);outline-offset:2px}
 .button.result-open:active:not(:disabled){transform:none}
 /* Mark: the same, in blue - like View on the Users page. */
 .button.result-open.is-mark{background:transparent;border:1px solid var(--primary);color:var(--primary-text);box-shadow:none}
 .button.result-open.is-mark:hover:not(:disabled){background:var(--primary-fill);border-color:var(--primary-fill);color:var(--white)}
-.button.result-open.is-mark:active:not(:disabled){background:rgb(var(--primary-rgb) / .06);border-color:var(--primary-text);color:var(--primary-text);box-shadow:0 0 0 3px rgb(var(--primary-rgb) / .22),0 0 14px rgb(var(--primary-rgb) / .28)}
+.button.result-open.is-mark:active:not(:disabled){background:rgb(var(--primary-rgb) / .06);border-color:var(--primary-text);color:var(--primary-text);box-shadow:0 0 0 3px rgb(var(--primary-rgb) / .22)}
 .button.result-open.is-mark:focus-visible{outline:2px solid var(--primary-text);outline-offset:2px}
 
 /* Four dashboard tabs (Test, Students, Results, Analysis): too narrow for a
@@ -3697,3 +3917,9 @@ html:has(.exam-screen.is-list)::-webkit-scrollbar,body:has(.exam-screen.is-list)
   [data-area] .dashboard-tabs .dashboard-tab{gap:var(--space-1-5);padding:0 var(--space-1)}
 }
 
+
+/* Menus and pop-up panels: frosted glass. The page shows faintly through, blurred, with a thin gloss
+   along the top edge; where a browser cannot blur, they stay the solid raised colour above. */
+@supports (backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)){
+  .menu-items,.filter-panel{background:var(--glass-fill);border-color:var(--glass-edge);box-shadow:var(--glass-shine),var(--shadow-lg);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
+}

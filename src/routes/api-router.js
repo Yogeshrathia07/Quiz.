@@ -9,7 +9,7 @@ import {
   changePassword, checkCode, logIn, passwordStatus, requestCode, resetPassword, signUp
 } from '../auth/account-login.js';
 import { beginMicrosoftLogin, finishMicrosoftLogin } from '../auth/microsoft-login.js';
-  import { createTest, setNavigation, testQrSvg, updateTestSettings } from '../services/test-service.js';
+  import { createTest, setAdmission, setNavigation, testQrSvg, updateTestSettings } from '../services/test-service.js';
 import { saveTestPaper, testForEditing } from '../services/paper-service.js';
 import { discardDraft, getDraft, saveDraft } from '../services/draft-service.js';
 import { queueResultMails, resultMailList, resultMailPreview } from '../services/result-mail-service.js';
@@ -22,7 +22,7 @@ import {
 } from '../services/user-service.js';
 import {
   attemptResult, getAttempt, goToQuestion, markShown, nextQuestion, questionsAhead, recordFullscreenEvent, recordFullscreenEvents, recordLocationCheck, releaseNextKey,
-  saveAnswer, startAttempt, submitAttemptForStudent
+  saveAnswer, saveFeedback, startAttempt, submitAttemptForStudent
 } from '../services/attempt-service.js';
 import { attemptRevision, compactAnswerResponse, compactAttemptState, revisionedAttempt } from '../domain/attempt-sync.js';
 import { imageIdOf } from '../domain/question-image.js';
@@ -42,10 +42,16 @@ import {
   reopenAttendance, searchPeople, setMarkStatus, setMarkStatuses
 } from '../services/attendance-service.js';
 import { homeSummary } from '../services/home-service.js';
-import { questionStatistics, testMatrix, testOverview } from '../services/overview-service.js';
+import { questionStatistics, testFeedback, testMatrix, testOverview } from '../services/overview-service.js';
 import { MAX_IMAGE_BYTES, questionImage, saveQuestionImage } from '../services/question-image-service.js';
 import { checkAnyDevice, checkTestDevice } from '../services/device-service.js';
 import { limitPerAddress } from '../lib/security.js';
+import {
+  addMembers, classroomForStudent, classroomForTeacher, classroomQrSvg, createClassroom, createMaterial, decideMembers, deleteClassroom, deleteMaterial,
+  joinClassroom, joinPreview, leaveClassroom, linkQuizzes, linkSessions, listClassrooms, listMaterials, materialFile, membersForTeacher, myClassrooms,
+  newJoinCode, unlinkQuiz, unlinkSession, updateClassroom, updateMaterial, uploadMaterial
+} from '../services/classroom-service.js';
+import { MATERIAL_TYPES, MAX_MATERIAL_BYTES } from '../domain/classroom.js';
 
 /** Forwards any thrown PublicTestError to the central error handler. */
 const route = (handler) => async (req, res, next) => {
@@ -297,6 +303,10 @@ export function createApiRouter() {
   router.get('/api/test-attempts/:attemptId/result', requireTestTaker, route(async (req, res) => {
     res.json({ result: await attemptResult(req, req.params.attemptId) });
   }));
+  // After handing in: the student's feedback on the test, all of it optional (domain/feedback.js).
+  router.post('/api/test-attempts/:attemptId/feedback', requireTestTaker, route(async (req, res) => {
+    res.json(await saveFeedback(req, req.params.attemptId, req.body || {}));
+  }));
 
   /* --------------------------------------------------------- admin: reading */
   router.get('/api/admin/tests', requireAdmin, route(async (req, res) => res.json({ tests: await adminTests(req) })));
@@ -338,6 +348,8 @@ export function createApiRouter() {
   router.get('/api/admin/tests/:code/overview', requireAdmin, route(async (req, res) => res.json(await testOverview(req, req.params.code))));
   // The Analysis tab: every submitted paper against every question (overview-service matrixOf).
   router.get('/api/admin/tests/:code/matrix', requireAdmin, route(async (req, res) => res.json(await testMatrix(req, req.params.code))));
+  // The Analysis tab's Feedback: what each student said after handing in.
+  router.get('/api/admin/tests/:code/feedback', requireAdmin, route(async (req, res) => res.json(await testFeedback(req, req.params.code))));
   router.get('/api/admin/tests/:code/questions/:questionId/statistics', requireAdmin,
     route(async (req, res) => res.json(await questionStatistics(req, req.params.code, req.params.questionId))));
   router.get('/api/admin/tests/:code/export.csv', requireAdmin, route(async (req, res) => {
@@ -373,6 +385,16 @@ export function createApiRouter() {
   router.post('/api/admin/tests/:code/navigation', requireAdmin, route(async (req, res) => {
     const response = await setNavigation(req, req.params.code, req.body || {});
     signalTest(req.params.code, 'test_settings_changed', { test: response.test });
+    res.json(response);
+  }));
+  // Who gets in by themselves (services/test-service.js setAdmission).
+  router.post('/api/admin/tests/:code/admission', requireAdmin, route(async (req, res) => {
+    const response = await setAdmission(req, req.params.code, req.body || {});
+    // Its own kind: only waiting pages take it in. Open papers reload on
+    // test_settings_changed, and a whole class need not, for this.
+    signalTest(req.params.code, 'admission_changed', { test: response.test });
+    // Everyone just let in hears of it at once, as with Approve.
+    for (const id of response.approvedIds) signalRegistration(req.params.code, id, 'registration_changed', { registration: { status: 'approved' } });
     res.json(response);
   }));
   // Works while the test is live: this is how an admin gives time back.
@@ -438,6 +460,67 @@ export function createApiRouter() {
   router.post('/api/admin/tests/:code/duplicate', requireAdmin, route(async (req, res) => res.status(201).json(await duplicateTest(req, req.params.code))));
   router.post('/api/admin/tests/:code/archive', requireAdmin, route(async (req, res) => res.json(await archiveTest(req, req.params.code, req.body || {}))));
   router.delete('/api/admin/tests/:code', requireAdmin, route(async (req, res) => res.json(await deleteTest(req, req.params.code))));
+
+  /* ------------------------------------------------------------ classrooms */
+  // A class, its students, and what is shared with it (services/classroom-service.js).
+  // Codes tried from one network are limited: a join code is short enough to read out in class.
+  const joinLimit = limitPerAddress({ windowMs: 10 * 60_000, max: 120, message: 'Too many classroom codes tried from this network. Wait a few minutes.' });
+  const classJoinUrl = (req) => (joinCode) => `${baseUrl(req)}/?join=${encodeURIComponent(joinCode)}`;
+  const withJoinUrl = (req, reply) => ({ ...reply, joinUrl: classJoinUrl(req)(reply.classroom.joinCode) });
+  // Faculty: their own classes only.
+  router.get('/api/admin/classrooms', requireAdmin, route(async (req, res) => res.json(await listClassrooms(req))));
+  router.post('/api/admin/classrooms', requireAdmin, route(async (req, res) => res.status(201).json(withJoinUrl(req, await createClassroom(req, req.body || {})))));
+  router.get('/api/admin/classrooms/:code', requireAdmin, route(async (req, res) => res.json(withJoinUrl(req, await classroomForTeacher(req, req.params.code)))));
+  router.patch('/api/admin/classrooms/:code', requireAdmin, route(async (req, res) => res.json(withJoinUrl(req, await updateClassroom(req, req.params.code, req.body || {})))));
+  router.delete('/api/admin/classrooms/:code', requireAdmin, route(async (req, res) => res.json(await deleteClassroom(req, req.params.code))));
+  router.post('/api/admin/classrooms/:code/join-code', requireAdmin, route(async (req, res) => res.json(withJoinUrl(req, await newJoinCode(req, req.params.code)))));
+  router.get('/api/admin/classrooms/:code/qr.svg', requireAdmin, route(async (req, res) => {
+    // An SVG opened on its own is a page of this site: it may run nothing and load nothing.
+    res.type('image/svg+xml').set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:")
+      .send(await classroomQrSvg(req, req.params.code, classJoinUrl(req)));
+  }));
+  router.get('/api/admin/classrooms/:code/members', requireAdmin, route(async (req, res) => res.json(await membersForTeacher(req, req.params.code))));
+  router.post('/api/admin/classrooms/:code/members', requireAdmin, route(async (req, res) => res.json(await addMembers(req, req.params.code, req.body || {}))));
+  router.post('/api/admin/classrooms/:code/members/decision', requireAdmin, route(async (req, res) => res.json(await decideMembers(req, req.params.code, req.body || {}))));
+  router.post('/api/admin/classrooms/:code/quizzes', requireAdmin, route(async (req, res) => res.json(await linkQuizzes(req, req.params.code, req.body || {}))));
+  router.delete('/api/admin/classrooms/:code/quizzes/:quiz', requireAdmin, route(async (req, res) => res.json(await unlinkQuiz(req, req.params.code, req.params.quiz))));
+  router.post('/api/admin/classrooms/:code/sessions', requireAdmin, route(async (req, res) => res.json(await linkSessions(req, req.params.code, req.body || {}))));
+  router.delete('/api/admin/classrooms/:code/sessions/:session', requireAdmin, route(async (req, res) => res.json(await unlinkSession(req, req.params.code, req.params.session))));
+  router.post('/api/admin/classrooms/:code/materials', requireAdmin, route(async (req, res) => res.status(201).json(await createMaterial(req, req.params.code, req.body || {}))));
+  // A file: its bytes as the body, its name, title and topic in the address.
+  router.post('/api/admin/classrooms/:code/materials/file', requireAdmin, express.raw({ type: () => true, limit: MAX_MATERIAL_BYTES + 1024 }), route(async (req, res) => {
+    res.status(201).json(await uploadMaterial(req, req.params.code, req.body, req.query));
+  }));
+  router.patch('/api/admin/classrooms/:code/materials/:id', requireAdmin, route(async (req, res) => res.json(await updateMaterial(req, req.params.code, req.params.id, req.body || {}))));
+  router.delete('/api/admin/classrooms/:code/materials/:id', requireAdmin, route(async (req, res) => res.json(await deleteMaterial(req, req.params.code, req.params.id))));
+  // The class's material: its teacher, or a student in it.
+  router.get('/api/classrooms/:code/materials', requireAccount, route(async (req, res) => res.json(await listMaterials(req, req.params.code))));
+  router.get('/api/classrooms/:code/materials/:id/file', requireAccount, route(async (req, res) => {
+    const { file, stream } = await materialFile(req, req.params.code, req.params.id);
+    // PDFs, pictures and text open in the browser; anything else (and ?download=1) is saved.
+    const inline = Boolean(MATERIAL_TYPES[file.contentType]?.inline) && req.query.download !== '1';
+    const ascii = file.name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+    res.set({
+      'Content-Type': file.contentType === 'text/plain' ? 'text/plain; charset=utf-8' : file.contentType,
+      'Content-Length': String(file.bytes),
+      'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+      // Opened on its own, a shared file may show itself and nothing else: no script, nothing loaded from elsewhere.
+      'Content-Security-Policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; object-src 'self'",
+      'Cache-Control': 'private, no-store'
+    });
+    stream.once('error', (error) => {
+      console.error('Classroom file:', error?.message);
+      if (res.headersSent) res.destroy(); else res.status(404).json({ error: 'This file could not be read.' });
+    });
+    stream.pipe(res);
+  }));
+  // Students: their classes, one class from inside, joining with a code and leaving.
+  router.get('/api/classrooms', requireAccount, route(async (req, res) => res.json(await myClassrooms(req))));
+  router.get('/api/classrooms/:code', requireAccount, route(async (req, res) => res.json(await classroomForStudent(req, req.params.code))));
+  router.post('/api/classrooms/:code/leave', requireAccount, route(async (req, res) => res.json(await leaveClassroom(req, req.params.code))));
+  // What a join link opens on - the class's name, before signing in too - and joining it.
+  router.get('/api/classroom-join/:joinCode', joinLimit, route(async (req, res) => res.json(await joinPreview(req, req.params.joinCode))));
+  router.post('/api/classroom-join/:joinCode', requireAccount, joinLimit, route(async (req, res) => res.status(201).json(await joinClassroom(req, req.params.joinCode))));
 
   /* ------------------------------------------------------------ attendance */
   // Students: opening the scanned link (no sign-in needed to see it), then marking.

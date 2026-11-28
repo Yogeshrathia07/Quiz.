@@ -157,13 +157,13 @@ export function EmailResultsModal({ code, onClose, showToast }) {
                   <section className="result-mail-settings" id="result-mail-settings" aria-labelledby="result-mail-settings-title">
                     <h2 id="result-mail-settings-title">Include in email</h2>
                     <div className="switch-list result-mail-options">
-                      <SwitchRow checked={options.answers} onChange={option('answers')} title="Their answers" infoOnHover
+                      <SwitchRow checked={options.answers} onChange={option('answers')} title="Their answers"
                         description="Questions, their answers and marks."/>
-                      <SwitchRow checked={options.correct} onChange={option('correct')} title="The correct answers" disabled={!options.answers} infoOnHover
+                      <SwitchRow checked={options.correct} onChange={option('correct')} title="The correct answers" disabled={!options.answers}
                         description="Correct answers for mistakes. Turn off to reuse questions."/>
-                      <SwitchRow checked={options.classStats} onChange={option('classStats')} title="How the class did" infoOnHover
+                      <SwitchRow checked={options.classStats} onChange={option('classStats')} title="How the class did"
                         description="Class average and highest mark; no names."/>
-                      <SwitchRow checked={options.analysisImage} onChange={option('analysisImage')} title="Class analysis image" infoOnHover
+                      <SwitchRow checked={options.analysisImage} onChange={option('analysisImage')} title="Class analysis image"
                         description="Whole-class summary and charts as a PNG; no student names."/>
                     </div>
                   </section>

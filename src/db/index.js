@@ -1,4 +1,4 @@
-import { MongoClient } from 'mongodb';
+import { GridFSBucket, MongoClient } from 'mongodb';
 import { config } from '../config.js';
 import { addImageEndings } from './add-image-endings.js';
 import { moveRegistrationsOut } from './move-registrations.js';
@@ -25,7 +25,9 @@ export async function initializeDatabase() {
   database = client.db();
   await database.collection('tests').createIndexes([
     { key: { code: 1 }, unique: true },
-    { key: { ownerEmail: 1, createdAt: -1 } }
+    { key: { ownerEmail: 1, createdAt: -1 } },
+    // A classroom's quizzes, for its students' page (services/classroom-service.js).
+    { key: { classCode: 1 }, partialFilterExpression: { classCode: { $type: 'string' } }, name: 'quizzes_by_classroom' }
   ]);
   await database.collection('registrations').createIndexes([
     // One registration id per test, and one seat per email per test - held by
@@ -97,7 +99,27 @@ export async function initializeDatabase() {
   // closing are single atomic writes like everything else here.
   await database.collection('attendanceSessions').createIndexes([
     { key: { code: 1 }, unique: true },
-    { key: { ownerEmail: 1, createdAt: -1 } }
+    { key: { ownerEmail: 1, createdAt: -1 } },
+    { key: { classCode: 1, createdAt: -1 }, partialFilterExpression: { classCode: { $type: 'string' } }, name: 'sessions_by_classroom' }
+  ]);
+  // Classrooms (services/classroom-service.js): the class, one document for
+  // each person in it, and one for each piece of material shared with it.
+  await database.collection('classrooms').createIndexes([
+    { key: { code: 1 }, unique: true },
+    { key: { joinCode: 1 }, unique: true },
+    { key: { ownerEmail: 1, createdAt: -1 } },
+    // The scheduler's pass for classes whose expiry has come (services/scheduler.js).
+    { key: { expiresAt: 1 }, partialFilterExpression: { expiresAt: { $type: 'date' } }, name: 'classrooms_by_expiry' }
+  ]);
+  await database.collection('classMembers').createIndexes([
+    // One place per person per class, held by the database itself.
+    { key: { classCode: 1, email: 1 }, unique: true },
+    { key: { classCode: 1, status: 1 } },
+    { key: { email: 1, status: 1 } }
+  ]);
+  await database.collection('classMaterials').createIndexes([
+    { key: { classCode: 1, id: 1 }, unique: true },
+    { key: { classCode: 1, createdAt: -1 } }
   ]);
   await database.collection('studentProfiles').createIndexes([
     { key: { email: 1 }, unique: true },
@@ -125,6 +147,14 @@ export const serverState = () => database.collection('serverState');
 // A test being written on the Create page and not created yet, one per teacher: { _id: their email, json, bytes, savedAt } (services/draft-service.js).
 export const creatorDrafts = () => database.collection('creatorDrafts');
 export const resultMailSends = () => database.collection('resultMailSends');
+// A teacher's classes: { code, title, description, ownerEmail, ownerName, joinCode, joinOpen, autoApprove, archivedAt, createdAt }.
+export const classrooms = () => database.collection('classrooms');
+// One document per person per class: { classCode, email, name, sapId, status, requestedAt, joinedAt, ... }.
+export const classMembers = () => database.collection('classMembers');
+// One document per note, file or link shared with a class: { classCode, id, kind, title, topic, body, url, file, ... }.
+export const classMaterials = () => database.collection('classMaterials');
+// The files themselves, in chunks (a lecture's slides are far past one document's 16 MB).
+export const classFiles = () => new GridFSBucket(database, { bucketName: 'classFiles' });
 
 export async function closeDatabase() {
   await client.close();

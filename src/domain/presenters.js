@@ -1,3 +1,4 @@
+import { locationHistory } from './location-log.js';
 import { currentMs, dateMs, iso } from '../lib/time.js';
 import { config } from '../config.js';
 import { describeEvent, integrityRecord, integritySummary, keptEvents, locksOnViolation, violationActionOf, warningsBeforeLockOf, warnsOnViolation } from './integrity.js';
@@ -50,6 +51,9 @@ export function publicTest(doc) {
     warnsOnViolation: warnsOnViolation(doc),
     shuffleQuestions: Boolean(doc.shuffleQuestions),
     allowGuests: Boolean(doc.allowGuests),
+    // Letting students in without the teacher (domain/admission.js).
+    autoApproveStudents: Boolean(doc.autoApproveStudents),
+    autoApproveGuests: Boolean(doc.autoApproveGuests),
     requirePrivateWindow: Boolean(doc.requirePrivateWindow),
     // 'any', 'phone' (and tablets) or 'laptop' (and desktops): see domain/device.js.
     devices: deviceRuleOf(doc),
@@ -324,8 +328,12 @@ export function responseDetails(test, registration) {
     .filter(Boolean);
 }
 
-/** Where a paper was, reading by reading, oldest first - for its teacher only. */
-export const locationTrailOf = (attempt) => (attempt?.locationTrail || []).map((reading) => ({ ...reading, at: iso(reading.at) }));
+/**
+ * Where a student was, oldest first - each try at Begin and each reading on
+ * the paper, flagged where it looks faked (domain/location-log.js). For their
+ * teacher only.
+ */
+export const locationTrailOf = (registration) => locationHistory(registration);
 
 /**
  * One student's own paper for their response download: every question with
@@ -372,7 +380,7 @@ export function studentResponseData(test, registration) {
     activity: activityLog(test, registration),
     location: attempt?.locationChecks || null,
     // Written only into the audit download (spreadsheet.js), never a student's own.
-    locationTrail: locationTrailOf(attempt),
+    locationTrail: locationTrailOf(registration),
     // The device the paper was begun on and the one last seen (domain/device.js).
     device: registration.device ? {
       last: `${kindWord(registration.device.kind)} (${registration.device.label || 'unknown browser'})`,

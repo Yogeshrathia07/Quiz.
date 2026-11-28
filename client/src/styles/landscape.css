@@ -26,13 +26,13 @@
    of pinning a multi-line heading over most of the remaining screen. */
 @media(orientation:landscape) and (max-height:600px){
   [data-area="portal"] .main-wide{padding-top:var(--space-2);padding-bottom:var(--space-3)}
-  [data-area] .dashboard-head{position:relative;top:auto;display:flex;align-items:center;gap:var(--space-2) var(--space-3);margin-top:0;margin-bottom:var(--space-2);padding:0 0 var(--space-2)}
-  .dashboard-heading{grid-template-columns:44px minmax(0,1fr);gap:var(--space-2);flex:1 1 280px}
+  [data-area] .dashboard-head{position:relative;top:auto;display:flex;align-items:flex-start;gap:var(--space-2) var(--space-3);margin-top:0;margin-bottom:var(--space-2);padding:var(--space-4) 0 var(--space-2)}
+  .dashboard-heading{gap:var(--space-0-5);flex:1 1 280px}
   [data-area] .dashboard-head h1{font-size:var(--text-md);line-height:1.35}
   [data-area] .dashboard-head-copy{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-2);min-width:0}
   [data-area] .dashboard-head-copy h1{flex:1 1 100%}
   [data-area] .dash-code{height:20px;padding:0 var(--space-1-5)}
-  .dashboard-section-nav{flex:0 1 auto;width:auto}
+  .dashboard-section-nav{align-self:flex-start;flex:0 1 auto;width:auto}
   [data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs{flex:1 1 auto;width:auto;padding:var(--space-0-5);gap:var(--space-0-5)}
   [data-area] .dashboard-section-nav .dashboard-tabs .dashboard-tab{min-height:40px;padding:0 var(--space-2);gap:var(--space-1);font-size:var(--text-sm)}
   [data-area] .dashboard-section-nav .dashboard-tabs .tab-radio{display:none}

@@ -1,0 +1,482 @@
+/* Classrooms (screens/classroom): the list, a class from inside, its dialogs and the join page. */
+
+/* ------------------------------------------------------------- the list */
+.cls-page{gap:var(--space-4)}
+.cls-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.cls-toolbar .search-field{flex:1 1 240px;max-width:420px}
+.cls-toolbar .filter-menu{flex:none}
+.cls-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:var(--space-3-5);margin:0;padding:0;list-style:none}
+.cls-grid>li{display:flex;min-width:0}
+/* A card: a blue edge along its top, the class's initials on a tile, then what it has and what needs the teacher. */
+.cls-card{position:relative;display:flex;flex:1;flex-direction:column;gap:var(--space-3);min-width:0;padding:var(--space-4) var(--space-5);overflow:hidden;border:1px solid var(--border);color:var(--text);text-decoration:none;transition:border-color var(--dur-hover) var(--ease-out),background-color var(--dur-hover) var(--ease-out)}
+.cls-card::before{content:"";position:absolute;inset:0 0 auto;height:3px;background:var(--primary);opacity:.85;transition:opacity var(--dur-hover) var(--ease-out)}
+.cls-card:hover{border-color:rgb(var(--primary-rgb) / .55);background:var(--bg-hover)}
+.cls-card:hover::before{opacity:1}
+.cls-card:active{background:var(--bg-raised)}
+.cls-card:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.cls-card.is-waiting{border-style:dashed}
+.cls-card.is-archived::before{background:var(--grip)}
+.cls-card-top{display:flex;align-items:center;gap:var(--space-3)}
+.cls-mono{display:grid;flex:none;place-items:center;width:44px;height:44px;border:1px solid rgb(var(--primary-rgb) / .4);border-radius:var(--radius-md);background:rgb(var(--primary-rgb) / .16);color:var(--primary-text);font-size:var(--text-base);font-weight:800;letter-spacing:.04em}
+.cls-card.is-archived .cls-mono{border-color:var(--border-strong);background:var(--bg-raised);color:var(--text-soft)}
+.cls-card-name{display:grid;flex:1;gap:var(--space-0-5);min-width:0}
+.cls-card-title{min-width:0;font-size:var(--text-md);font-weight:700;line-height:1.35;overflow-wrap:anywhere}
+.cls-card-code{overflow:hidden;color:var(--text-muted);font-size:var(--text-xs);font-weight:700;letter-spacing:.08em;text-overflow:ellipsis;white-space:nowrap}
+.cls-card-go{flex:none;color:var(--text-muted);transition:color var(--dur-hover),transform var(--dur-hover)}
+.cls-card:hover .cls-card-go{color:var(--primary-text);transform:translateX(2px)}
+.cls-card-text{display:-webkit-box;overflow:hidden;color:var(--text-soft);font-size:var(--text-sm);line-height:1.45;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.cls-card-facts{display:flex;flex-wrap:wrap;gap:var(--space-1-5) var(--space-3-5);margin-top:auto;color:var(--text-muted);font-size:var(--text-sm)}
+.cls-card-facts>span{display:inline-flex;align-items:center;gap:var(--space-1-5);white-space:nowrap}
+.cls-card-facts .is-warn{color:var(--warn);font-weight:650}
+.cls-card-facts .is-info{color:var(--primary-text);font-weight:650}
+/* What needs the teacher: small chips, coloured only when they need something. */
+.cls-card-chips{display:flex;flex-wrap:wrap;gap:var(--space-1-5);padding-top:var(--space-3);border-top:1px solid var(--border)}
+.cls-chip{display:inline-flex;align-items:center;gap:var(--space-1);padding:var(--space-0-5) var(--space-2);border:1px solid var(--border-strong);border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text-soft);font-size:var(--text-xs);font-weight:700;white-space:nowrap}
+.cls-chip.is-warn{border-color:rgb(var(--warn-rgb) / .45);background:rgb(var(--warn-rgb) / .1);color:var(--warn)}
+.cls-chip.is-gold{border-color:rgb(var(--gold-rgb) / .45);background:rgb(var(--gold-rgb) / .1);color:var(--gold-text)}
+/* A notice above the list: classes that expired and wait for their teacher. */
+.cls-notice{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3);padding:var(--space-3) var(--space-4);border:1px solid rgb(var(--gold-rgb) / .4);border-radius:var(--radius-md);background:rgb(var(--gold-rgb) / .08)}
+.cls-notice>svg{flex:none;color:var(--gold-text)}
+.cls-notice p{display:grid;flex:1 1 240px;gap:var(--space-0-5);margin:0;font-size:var(--text-sm)}
+.cls-notice p strong{color:var(--text);font-size:var(--text-base)}
+.cls-notice p span{color:var(--text-soft)}
+.cls-notice .button{display:inline-flex;align-items:center;gap:var(--space-1-5);flex:none}
+
+/* A join code, read out in class: spaced capitals. As a button it copies itself. */
+.cls-code{display:inline-flex;align-items:center;gap:var(--space-1-5);padding:var(--space-0-5) var(--space-2);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-raised);color:var(--text);font:inherit;font-size:var(--text-sm);font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:.12em}
+.cls-code.is-button{cursor:pointer;transition:border-color var(--dur-hover),background-color var(--dur-hover)}
+.cls-code.is-button:hover{border-color:var(--primary);background:rgb(var(--primary-rgb) / .12)}
+.cls-code.is-button:active{background:rgb(var(--primary-rgb) / .2)}
+.cls-code.is-button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.cls-code.is-button:disabled{cursor:default;opacity:.55}
+.cls-code.is-button:disabled:hover{border-color:var(--border);background:var(--bg-raised)}
+.cls-code svg{color:var(--text-muted)}
+.cls-code.is-big{padding:var(--space-1-5) var(--space-3);font-size:var(--text-lg)}
+
+.cls-empty{display:grid;justify-items:center;gap:var(--space-2-5);padding:var(--space-8) var(--space-5);text-align:center}
+.cls-empty h1,.cls-empty h2{margin:0;font-size:var(--text-lg)}
+.cls-empty p{max-width:520px;margin:0;color:var(--text-soft);line-height:1.55}
+.cls-empty.is-small{padding:var(--space-5)}
+.cls-empty-icon{display:grid;place-items:center;width:52px;height:52px;border-radius:var(--radius-pill);background:rgb(var(--primary-rgb) / .14);color:var(--primary-text)}
+.cls-empty-icon.is-warn{background:rgb(var(--warn-rgb) / .14);color:var(--warn)}
+
+.cls-join-card{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3) var(--space-5);padding:var(--space-4) var(--space-5)}
+.cls-join-card h2{margin:0;font-size:var(--text-md)}
+.cls-join-card p{margin:var(--space-1) 0 0;color:var(--text-soft);font-size:var(--text-sm)}
+.cls-join-form{display:flex;flex:1 1 300px;gap:var(--space-2);max-width:420px}
+.cls-join-form .button{display:inline-flex;align-items:center;gap:var(--space-1-5);flex:none}
+.cls-join-input{flex:1;min-width:0;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+.cls-join-input::placeholder{font-weight:500;letter-spacing:0;text-transform:none}
+
+/* ------------------------------------------------------- one class: head */
+/* One small line on top - the way back and the class's facts - then the name, with the tabs and ⋮ on its row. */
+.cls-head{display:grid;gap:var(--space-2)}
+.cls-topline{font-size:var(--text-sm)}
+.cls-fact{display:inline-flex;align-items:center;gap:var(--space-1);color:var(--text-soft);font-size:var(--text-sm);font-weight:600;white-space:nowrap}
+.cls-fact svg{color:var(--text-muted)}
+.cls-waiting{display:inline-flex;align-items:center;gap:var(--space-1);padding:var(--space-0-5) var(--space-2);border:1px solid rgb(var(--warn-rgb) / .45);border-radius:var(--radius-pill);background:rgb(var(--warn-rgb) / .1);color:var(--warn);font:inherit;font-size:var(--text-sm);font-weight:700;cursor:pointer;transition:background-color var(--dur-hover),border-color var(--dur-hover)}
+.cls-waiting:hover{border-color:var(--warn);background:rgb(var(--warn-rgb) / .18)}
+.cls-waiting:active{background:rgb(var(--warn-rgb) / .26)}
+.cls-waiting:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
+/* An expiry close by: yellow, a notice; a tap opens Edit to change it. */
+.cls-expiring{display:inline-flex;align-items:center;gap:var(--space-1);padding:var(--space-0-5) var(--space-2);border:1px solid rgb(var(--gold-rgb) / .45);border-radius:var(--radius-pill);background:rgb(var(--gold-rgb) / .1);color:var(--gold-text);font:inherit;font-size:var(--text-sm);font-weight:700;white-space:nowrap;cursor:pointer;transition:background-color var(--dur-hover),border-color var(--dur-hover)}
+.cls-expiring:hover{border-color:var(--gold);background:rgb(var(--gold-rgb) / .18)}
+.cls-expiring:active{background:rgb(var(--gold-rgb) / .26)}
+.cls-expiring:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+/* How students join, as one icon on the top line: it opens the QR, the code and the link. */
+.cls-invite{display:grid;place-items:center;width:28px;height:28px;padding:0;border:1px solid var(--border);border-radius:var(--radius-pill);background:transparent;color:var(--text-soft);cursor:pointer;transition:border-color var(--dur-hover),background-color var(--dur-hover),color var(--dur-hover)}
+.cls-invite:hover{border-color:var(--primary);background:rgb(var(--primary-rgb) / .12);color:var(--primary-text)}
+.cls-invite:active{background:rgb(var(--primary-rgb) / .2)}
+.cls-invite:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.cls-pill{padding:var(--space-0-5) var(--space-2-5);border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text-soft);font-size:var(--text-sm);font-weight:700}
+.cls-head-main{display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"copy tabs menu";align-items:center;gap:var(--space-2) var(--space-3)}
+.cls-head-copy{grid-area:copy;min-width:0}
+.cls-head-main>.cls-tabs{grid-area:tabs}
+.cls-head-main>.action-menu{grid-area:menu}
+.cls-head h1{margin:0;color:var(--text);font-size:clamp(1.35rem,2.2vw,1.75rem);font-weight:700;letter-spacing:-.025em;line-height:1.25;overflow-wrap:anywhere}
+/* The description, one line under the name (all of it in the tooltip, and under Edit). */
+.cls-head-text{margin:var(--space-0-5) 0 0;overflow:hidden;color:var(--text-muted);font-size:var(--text-sm);text-overflow:ellipsis;white-space:nowrap}
+
+/* The tabs: a Google-style (Material 3 Expressive) button group, as the Analysis tab's view switch
+   (view-switch.css). The open part opens out in teal (the open view's colour) to show its name; the
+   others fold to their icons. Choosing another slides one name shut and the other open. Pressing one
+   squeezes the row: it widens and squares off while the ones beside it give up the room, then all
+   spring back. */
+.cls-tabs{display:inline-flex;gap:var(--space-0-5);justify-self:end;max-width:100%;height:40px;box-sizing:border-box;padding:var(--space-0-5);border:1px solid var(--bg-input);border-radius:var(--radius-pill);background:var(--bg-page);box-shadow:inset 0 1px 2px rgb(var(--black-rgb) / .35)}
+.cls-tabs button{
+  --pad-rest:var(--space-3-5);
+  --pad-press:var(--space-5);
+  --pad-give:var(--space-2-5);
+  --pad:var(--pad-rest);
+  display:inline-grid;grid-template-areas:"face";flex:0 0 auto;align-items:center;justify-items:center;min-width:0;padding:0 var(--pad);
+  border:0;border-radius:var(--radius-lg);background:transparent;color:var(--text-soft);font:inherit;font-size:var(--text-base);font-weight:750;white-space:nowrap;cursor:pointer;
+  transition:padding .3s var(--ease-spring),border-radius .3s var(--ease-spring),background-color var(--dur-hover) var(--ease-out),color var(--dur-hover) var(--ease-out),box-shadow var(--dur-hover) var(--ease-out)
+}
+.cls-tabs button svg{flex:none;color:var(--text-muted);transition:color var(--dur-hover)}
+/* Two faces in one cell: what shows, and under it, unseen, the same with the longest name - so an open
+   part is always the longest name's width, its icon and name centred in it; folded, both are the icon. */
+.cls-face{grid-area:face;display:inline-flex;align-items:center}
+.cls-face-sizer{visibility:hidden}
+/* The name in two spans, so it slides open and shut (0fr to 1fr) rather than pops. */
+.cls-word{display:grid;grid-template-columns:0fr;margin-left:0;transition:grid-template-columns .36s var(--ease-spring),margin-left .36s var(--ease-spring)}
+.cls-word>span{min-width:0;overflow:hidden}
+.cls-tabs button[aria-current="page"] .cls-word{grid-template-columns:1fr;margin-left:var(--space-1-5)}
+.cls-tabs button:hover:not([aria-current="page"]){background:rgb(var(--white-rgb) / .06);color:var(--text)}
+.cls-tabs button:hover:not([aria-current="page"]) svg{color:var(--text-soft)}
+.cls-tabs button[aria-current="page"]{background:var(--accent);color:var(--on-accent);box-shadow:var(--shadow-sm)}
+.cls-tabs button[aria-current="page"] svg{color:var(--on-accent)}
+.cls-tabs button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+/* The squeeze. Held down: wider, squarer corners. The ones either side give up the room. */
+.cls-tabs button:active{--pad:var(--pad-press);border-radius:var(--radius-sm)}
+.cls-tabs button:active:not([aria-current="page"]){background:rgb(var(--white-rgb) / .1);color:var(--text)}
+.cls-tabs button:has(+ button:active),.cls-tabs button:active+button{--pad:var(--pad-give)}
+.cls-tab-count{margin-left:var(--space-1-5);padding:0 var(--space-1-5);border-radius:var(--radius-pill);background:rgb(var(--warn-rgb) / .18);color:var(--warn);font-size:var(--text-xs);font-weight:800;line-height:1.6}
+.cls-tabs button[aria-current="page"] .cls-tab-count{background:rgb(var(--white-rgb) / .3);color:var(--on-accent)}
+
+/* ---------------------------------------------------- a class: its parts */
+.cls-panel{padding:0;overflow:hidden}
+.cls-panel-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--border)}
+.cls-panel-bar .search-field{max-width:380px}
+.cls-panel-bar .button{display:inline-flex;align-items:center;gap:var(--space-1-5);flex:none}
+.cls-add{margin-left:auto}
+.cls-panel-lead{flex:1 1 260px;margin:0;color:var(--text-soft);font-size:var(--text-sm)}
+.cls-panel-note{margin:0;padding:var(--space-2-5) var(--space-4);border-bottom:1px solid var(--border);color:var(--text-muted);font-size:var(--text-sm)}
+.cls-panel-empty{display:grid;justify-items:center;gap:var(--space-2);padding:var(--space-8) var(--space-5);color:var(--text-soft);text-align:center}
+.cls-panel-empty>svg{color:var(--text-muted)}
+.cls-panel-empty p{max-width:460px;margin:0;line-height:1.5}
+
+.cls-section+.cls-section{border-top:1px solid var(--border)}
+.cls-section-title{display:flex;align-items:center;gap:var(--space-1-5);margin:0;padding:var(--space-3) var(--space-4) var(--space-1);color:var(--text-soft);font-size:var(--text-xs);font-weight:800;letter-spacing:.06em;text-transform:uppercase}
+.cls-section-count{padding:0 var(--space-1-5);border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text-soft);font-size:var(--text-xs);letter-spacing:0}
+
+.cls-items{margin:0;padding:0;list-style:none}
+.cls-item{display:flex;align-items:center;gap:var(--space-3);min-width:0;padding:var(--space-3) var(--space-4)}
+.cls-item+.cls-item{border-top:1px solid var(--border)}
+.cls-item-icon{display:grid;flex:none;place-items:center;width:38px;height:38px;border-radius:var(--radius-md);background:rgb(var(--primary-rgb) / .14);color:var(--primary-text)}
+.cls-item-main{display:grid;flex:1;gap:var(--space-0-5);min-width:0}
+.cls-item-main strong{overflow:hidden;color:var(--text);font-weight:700;text-overflow:ellipsis;white-space:nowrap}
+.cls-item-main small{color:var(--text-muted);font-size:var(--text-sm)}
+.cls-item-text{display:-webkit-box;overflow:hidden;color:var(--text-soft);font-size:var(--text-sm);line-height:1.45;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.cls-item-text>*+*{margin-top:0}
+.cls-item-link{border-radius:var(--radius-sm);color:inherit;text-decoration:none}
+.cls-item-link:hover strong{color:var(--primary-text)}
+.cls-item-link:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.cls-item-actions{display:flex;flex:none;align-items:center;gap:var(--space-1-5)}
+.cls-item-actions .button{display:inline-flex;align-items:center;gap:var(--space-1);text-decoration:none}
+.cls-item-note{color:var(--text-muted);font-size:var(--text-sm);font-weight:650}
+
+/* Where a quiz or session stands: green running, grey to come, dim over, amber missed. */
+.cls-state-dot{flex:none;width:10px;height:10px;border-radius:var(--radius-pill);background:var(--text-muted)}
+.cls-state-dot.is-live{background:var(--ok);box-shadow:0 0 0 3px rgb(var(--ok-rgb) / .2)}
+.cls-state-dot.is-done{background:var(--border-strong)}
+.cls-state-dot.is-missed{background:var(--warn)}
+
+/* ------------------------------------------------------------- students */
+.cls-members{display:grid;gap:var(--space-3-5)}
+/* A tab's own settings: a gear in the corner of its toolbar, opening them beside it (SettingsGear). */
+.cls-gear{flex:none}
+.cls-gear-button{display:grid;place-items:center;width:40px;height:40px;padding:0}
+.cls-gear-button svg{transition:transform .4s var(--ease-spring)}
+.cls-gear-button:hover svg,.cls-gear-button[aria-expanded="true"] svg{transform:rotate(60deg)}
+/* Its own surface, not a menu's (whose rules would make every button in it a menu item). */
+.cls-settings-panel{position:fixed;z-index:1100;display:grid;gap:var(--space-1);width:min(340px,calc(100vw - 32px));max-height:calc(100vh - 16px);overflow-y:auto;padding:var(--space-3);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-raised);box-shadow:var(--shadow-lg)}
+.cls-settings-title{margin:0 0 var(--space-1);color:var(--text-muted);font-size:var(--text-xs);font-weight:800;letter-spacing:.06em;text-transform:uppercase}
+.cls-settings-panel .stepper-field{display:grid;gap:var(--space-1-5)}
+.cls-settings-panel .help{margin:0}
+.cls-hidden-pill{display:inline-flex;align-items:center;gap:var(--space-1);padding:var(--space-1) var(--space-2-5);border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text-soft);font-size:var(--text-sm);font-weight:700;white-space:nowrap}
+
+.cls-pending{padding:0;overflow:hidden;border:1px solid rgb(var(--warn-rgb) / .45)}
+.cls-pending-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2);padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--border)}
+.cls-pending-head h2{display:flex;align-items:center;gap:var(--space-2);margin:0;font-size:var(--text-md)}
+.cls-pending-head h2>svg{color:var(--warn)}
+.cls-pending-head .button{display:inline-flex;align-items:center;gap:var(--space-1)}
+.cls-people{margin:0;padding:0;list-style:none}
+.cls-person{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2) var(--space-3);padding:var(--space-2-5) var(--space-4)}
+.cls-person+.cls-person{border-top:1px solid var(--border)}
+.cls-person-main{display:grid;gap:var(--space-0-5);min-width:0}
+.cls-person-main strong{overflow-wrap:anywhere;color:var(--text);font-weight:700}
+.cls-person-main small{overflow-wrap:anywhere;color:var(--text-muted);font-size:var(--text-sm)}
+.cls-person-actions{display:flex;gap:var(--space-1-5)}
+.cls-person-actions .button{display:inline-flex;align-items:center;gap:var(--space-1)}
+
+.cls-table{width:100%;border-collapse:collapse;font-size:var(--text-base)}
+.cls-table th{padding:var(--space-2-5) var(--space-4);border-bottom:1px solid var(--border);color:var(--text-muted);font-size:var(--text-xs);font-weight:800;letter-spacing:.05em;text-align:left;text-transform:uppercase}
+.cls-table td{padding:var(--space-2-5) var(--space-4);border-bottom:1px solid var(--border);vertical-align:middle}
+.cls-table tr:last-child td{border-bottom:0}
+.cls-table tbody tr:hover{background:var(--bg-hover)}
+.cls-table tr.is-removed .cls-person-main strong{color:var(--text-soft)}
+.cls-col-num{width:110px;text-align:right!important;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cls-col-joined{width:150px;color:var(--text-soft);font-size:var(--text-sm);white-space:nowrap}
+.cls-col-joined small{display:block;color:var(--text-muted);font-size:var(--text-xs)}
+.cls-col-actions{width:52px;text-align:right}
+.cls-share{display:inline-flex;align-items:baseline;gap:var(--space-1);color:var(--text);font-weight:700}
+.cls-share small{color:var(--text-muted);font-size:var(--text-xs);font-weight:600}
+.cls-share.is-short{color:var(--warn)}
+.cls-dim{color:var(--text-muted)}
+.cls-removed-note{color:var(--text-muted);font-style:italic}
+
+/* ---------------------------------------------------------- attendance */
+.cls-share-hero{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-1) var(--space-3);padding:var(--space-4) var(--space-5);border-bottom:1px solid var(--border)}
+.cls-share-hero strong{color:var(--ok-text);font-size:var(--text-2xl);font-weight:800;line-height:1}
+.cls-share-hero span{color:var(--text-soft)}
+.cls-share-hero.is-short strong{color:var(--warn)}
+.cls-mark{flex:none;padding:var(--space-0-5) var(--space-2-5);border-radius:var(--radius-pill);font-size:var(--text-sm);font-weight:700}
+.cls-mark.is-present,.cls-mark.is-pending{background:rgb(var(--ok-rgb) / .14);color:var(--ok-text)}
+.cls-mark.is-absent{background:rgb(var(--warn-rgb) / .14);color:var(--warn)}
+.cls-mark.is-open{background:var(--bg-raised);color:var(--text-soft)}
+
+/* ------------------------------------------------------------- dialogs */
+.student-analysis-sheet.cls-dialog{width:min(100%,560px);padding:var(--space-6)}
+.cls-dialog>h2{margin:0 var(--space-10) var(--space-4) 0;font-size:var(--text-lg)}
+.cls-form{display:grid;gap:var(--space-2)}
+.cls-form .field-label{margin-top:var(--space-1-5)}
+.cls-form-text{min-height:84px}
+.cls-form-switches{display:grid;gap:var(--space-1-5);margin-top:var(--space-2)}
+.cls-form .min-actions{margin-top:var(--space-3)}
+/* Expiry: never, on a day, or after a time - and the day it comes to, said in words. */
+.cls-expiry{display:grid;gap:var(--space-2);min-width:0;margin:var(--space-1-5) 0 0;padding:0;border:0}
+.cls-expiry>legend{float:left;width:100%;margin:0 0 var(--space-2);padding:0}
+.cls-expiry .segmented{width:100%}
+.cls-expiry-day{width:100%;color-scheme:dark}
+.cls-expiry-after{display:grid;grid-template-columns:88px minmax(0,1fr);gap:var(--space-2);align-items:center}
+.cls-expiry-after .text-input{text-align:center;font-weight:700}
+.cls-expiry-note{display:flex;align-items:flex-start;gap:var(--space-2);margin:0;padding:var(--space-2-5) var(--space-3);border:1px solid rgb(var(--gold-rgb) / .35);border-radius:var(--radius-sm);background:rgb(var(--gold-rgb) / .08);color:var(--text-soft);font-size:var(--text-sm);line-height:1.45}
+.cls-expiry-note svg{flex:none;margin-top:var(--space-0-5);color:var(--gold-text)}
+.cls-expiry-note strong{color:var(--text)}
+.cls-expiry-note.is-warn{border-color:rgb(var(--warn-rgb) / .45);background:rgb(var(--warn-rgb) / .08)}
+.cls-expiry-note.is-warn svg{color:var(--warn)}
+/* Add material: one box - a title, the text, what is attached, then the tools along its foot. */
+.student-analysis-sheet.cls-material-dialog{width:min(100%,880px)}
+.cls-compose-form{display:grid;gap:var(--space-3)}
+.cls-compose{position:relative;display:grid;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-input);transition:border-color var(--dur-hover),box-shadow var(--dur-hover)}
+.cls-compose:hover{border-color:var(--border-strong)}
+.cls-compose:focus-within{border-color:var(--primary);box-shadow:0 0 0 3px rgb(var(--primary-rgb) / .25)}
+.cls-compose.is-dropping{border-style:dashed;border-color:var(--primary)}
+.cls-compose-title{width:100%;min-width:0;border:0;background:transparent;color:var(--text);font:inherit}
+.cls-compose-title{padding:var(--space-4) var(--space-5) var(--space-1);font-size:var(--text-lg);font-weight:700}
+.cls-compose-title:focus{outline:none}
+.cls-compose-title::placeholder{color:var(--text-muted);opacity:1}
+.cls-compose-title:disabled{cursor:not-allowed}
+/* The note box (RichEditor): what is written is what students see. */
+.cls-editor-area{position:relative}
+.cls-editor{min-height:clamp(220px,40vh,440px);max-height:min(58vh,620px);overflow-y:auto;padding:var(--space-2) var(--space-5) var(--space-4);color:var(--text);font-size:var(--text-md);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;outline:none;cursor:text}
+.cls-editor[contenteditable=false]{cursor:not-allowed}
+.cls-editor b,.cls-editor strong{font-weight:700}
+.cls-editor ul,.cls-editor ol{margin:var(--space-1) 0;padding-left:var(--space-6)}
+.cls-editor li+li{margin-top:var(--space-0-5)}
+.cls-editor a,.material-text a{color:var(--primary-text);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.material-text a:hover{text-decoration-thickness:2px}
+.material-text a:active{color:var(--text)}
+.material-text a:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.cls-editor-placeholder{position:absolute;top:var(--space-2);right:var(--space-5);left:var(--space-5);color:var(--text-muted);font-size:var(--text-md);line-height:1.6;pointer-events:none}
+.cls-editor-count{margin-left:auto;padding:0 var(--space-2);color:var(--text-muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums}
+.cls-editor-count.is-over{color:var(--warn)}
+/* The link under the caret, with Edit and Remove; and the form for a link's words and address. */
+.cls-linkbar{display:flex;align-items:center;gap:var(--space-2);margin:0 var(--space-3) var(--space-2);padding:var(--space-1) var(--space-1) var(--space-1) var(--space-3);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-raised);color:var(--primary-text);font-size:var(--text-sm)}
+.cls-linkbar>svg{flex:none}
+.cls-linkbar-url{flex:1;min-width:0;overflow:hidden;color:var(--primary-text);text-overflow:ellipsis;text-underline-offset:3px;white-space:nowrap}
+.cls-linkbar-url:hover{text-decoration-thickness:2px}
+.cls-linkbar-url:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.cls-linkbar-button{display:inline-flex;flex:none;align-items:center;gap:var(--space-1);height:30px;padding:0 var(--space-2-5);border:0;border-radius:var(--radius-pill);background:transparent;color:var(--text-soft);font:inherit;font-size:var(--text-sm);font-weight:600;cursor:pointer}
+.cls-linkbar-button:hover{background:var(--bg-input);color:var(--text)}
+.cls-linkbar-button:active{background:var(--border-strong);color:var(--text)}
+.cls-linkbar-button:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.cls-linkform{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:var(--space-2-5);margin:0 var(--space-3) var(--space-2);padding:var(--space-3);border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-raised)}
+.cls-linkform-field{display:grid;gap:var(--space-1)}
+.cls-linkform-field>span{color:var(--text-muted);font-size:var(--text-xs);font-weight:700}
+.cls-linkform-field .text-input{min-height:38px;font-size:var(--text-sm)}
+.cls-linkform-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--space-1-5);grid-column:1 / -1}
+.cls-linkform-error{grid-column:1 / -1;margin:0;color:var(--bad);font-size:var(--text-sm)}
+.cls-compose-attached{display:grid;gap:var(--space-1-5);margin:0;padding:0 var(--space-3) var(--space-3);list-style:none}
+.cls-compose-attached li{display:flex;align-items:center;gap:var(--space-2);min-height:40px;padding:var(--space-1) var(--space-1) var(--space-1) var(--space-3);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-raised);font-size:var(--text-sm)}
+.cls-compose-attached li>svg{flex:none;color:var(--primary-text)}
+.cls-compose-attached small{flex:none;padding-right:var(--space-2);color:var(--text-muted)}
+.cls-compose-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cls-compose-link input{flex:1;min-width:0;height:30px;padding:0;border:0;background:transparent;color:var(--text);font:inherit}
+.cls-compose-link input::placeholder{color:var(--text-muted);opacity:1}
+.cls-compose-link input:focus{outline:none}
+.cls-compose-attached .cls-compose-link:focus-within{border-color:var(--primary)}
+.cls-compose-remove{display:grid;flex:none;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:var(--radius-pill);background:transparent;color:var(--text-muted);cursor:pointer}
+.cls-compose-remove:hover:not(:disabled){background:rgb(var(--bad-rgb) / .14);color:var(--bad)}
+.cls-compose-remove:active:not(:disabled){background:rgb(var(--bad-rgb) / .24);color:var(--bad)}
+.cls-compose-remove:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.cls-compose-remove:disabled{cursor:not-allowed;opacity:.5}
+.cls-compose-tools{display:flex;align-items:center;gap:var(--space-0-5);padding:var(--space-1-5) var(--space-2);border-top:1px solid var(--border)}
+.cls-compose-tools button{display:grid;flex:none;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--text-muted);cursor:pointer;transition:background-color var(--dur-hover),color var(--dur-hover)}
+.cls-compose-tools button:hover:not(:disabled){background:var(--bg-raised);color:var(--text)}
+.cls-compose-tools button:active:not(:disabled){background:var(--border-strong);color:var(--text)}
+.cls-compose-tools button.is-on{background:rgb(var(--primary-rgb) / .16);color:var(--primary-text)}
+.cls-compose-tools button.is-on:hover:not(:disabled){background:rgb(var(--primary-rgb) / .24);color:var(--primary-text)}
+.cls-compose-tools button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+.cls-compose-tools button:disabled{cursor:not-allowed;opacity:.4}
+.cls-compose-sep{flex:none;width:1px;height:20px;margin:0 var(--space-1);background:var(--border-strong)}
+.cls-compose-drop{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:var(--space-2);border-radius:inherit;background:rgb(var(--card-rgb) / .92);color:var(--primary-text);font-weight:700;pointer-events:none}
+.cls-compose-foot{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.cls-compose-topic{display:flex;align-items:center;gap:var(--space-1-5);width:min(190px,100%);height:38px;padding:0 var(--space-3);border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--bg-input);color:var(--text-muted);cursor:text}
+.cls-compose-topic:hover{border-color:var(--border-strong)}
+.cls-compose-topic:focus-within{border-color:var(--primary);box-shadow:0 0 0 3px rgb(var(--primary-rgb) / .25)}
+.cls-compose-topic input{flex:1;min-width:0;padding:0;border:0;background:transparent;color:var(--text);font:inherit;font-size:var(--text-sm)}
+.cls-compose-topic input::placeholder{color:var(--text-muted);opacity:1}
+.cls-compose-topic input:focus{outline:none}
+.cls-compose-pin{display:inline-flex;align-items:center;gap:var(--space-1-5);height:38px;padding:0 var(--space-3-5);border:1px solid var(--border);border-radius:var(--radius-pill);background:transparent;color:var(--text-soft);font:inherit;font-size:var(--text-sm);font-weight:600;cursor:pointer;transition:background-color var(--dur-hover),border-color var(--dur-hover),color var(--dur-hover)}
+.cls-compose-pin:hover:not(:disabled){border-color:var(--border-strong);background:var(--bg-raised);color:var(--text)}
+.cls-compose-pin:active:not(:disabled){background:var(--border-strong)}
+.cls-compose-pin.is-on{border-color:rgb(var(--primary-rgb) / .5);background:rgb(var(--primary-rgb) / .16);color:var(--primary-text)}
+.cls-compose-pin.is-on:hover:not(:disabled){background:rgb(var(--primary-rgb) / .24);color:var(--primary-text)}
+.cls-compose-pin.is-on svg{fill:currentColor}
+.cls-compose-pin:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.cls-compose-pin:disabled{cursor:not-allowed;opacity:.5}
+.cls-compose-actions{display:flex;gap:var(--space-2);margin-left:auto}
+.cls-add-list{min-height:140px;font-variant-numeric:tabular-nums}
+.cls-add-result{margin:0;padding:var(--space-3);font-size:var(--text-sm)}
+.cls-add-result ul{margin:var(--space-1-5) 0 0;padding-left:var(--space-5)}
+.cls-add-result li{overflow-wrap:anywhere}
+
+.student-analysis-sheet.cls-note-dialog{width:min(100%,760px)}
+.cls-note-meta{margin:0 var(--space-10) var(--space-1) 0;color:var(--text-muted);font-size:var(--text-sm)}
+.cls-note-dialog>h2{margin-bottom:var(--space-3)}
+.cls-note-body{color:var(--text);font-size:var(--text-md);line-height:1.65}
+
+.student-analysis-sheet.cls-qr-dialog{display:grid;justify-items:center;text-align:center}
+.cls-qr-dialog>h2{margin-right:0;margin-left:0;padding:0 var(--space-8)}
+.cls-qr-help{margin:calc(var(--space-2) * -1) 0 var(--space-3);color:var(--text-soft)}
+.cls-qr{display:block;width:min(100%,320px);height:auto;padding:var(--space-3);border-radius:var(--radius-md);background:var(--white)}
+.cls-qr-code{display:inline-flex;align-items:center;gap:var(--space-2);margin:var(--space-3) 0 var(--space-2);padding:var(--space-1) var(--space-3);border:1px solid transparent;border-radius:var(--radius-md);background:transparent;color:var(--text);font:inherit;font-size:var(--text-2xl);font-weight:800;letter-spacing:.2em;cursor:pointer;transition:border-color var(--dur-hover),background-color var(--dur-hover)}
+.cls-qr-code svg{color:var(--text-muted)}
+.cls-qr-code:hover{border-color:var(--border);background:var(--bg-raised)}
+.cls-qr-code:hover svg{color:var(--primary-text)}
+.cls-qr-code:active{background:rgb(var(--primary-rgb) / .14)}
+.cls-qr-code:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.cls-qr-link{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:var(--space-2);max-width:100%;color:var(--text-soft);font-size:var(--text-sm)}
+.cls-qr-link span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cls-qr-link .button{display:inline-flex;align-items:center;gap:var(--space-1-5)}
+.cls-qr-note{margin:var(--space-3) 0 0;color:var(--text-muted);font-size:var(--text-sm)}
+
+.cls-link-views{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:var(--space-2-5)}
+.cls-link-views button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.cls-link-tools{display:flex;gap:var(--space-2);margin-bottom:var(--space-2)}
+.cls-link-note{margin:0 0 var(--space-2);color:var(--text-muted);font-size:var(--text-sm)}
+.cls-link-actions{align-items:center}
+.cls-link-count{margin-right:auto;color:var(--text-soft);font-size:var(--text-sm);font-weight:700}
+.cls-item.is-archived .cls-item-main strong{color:var(--text-soft)}
+.cls-link-list{display:grid;gap:var(--space-1);max-height:min(50vh,420px);margin:0;padding:0;overflow:auto;list-style:none;overscroll-behavior:contain}
+.cls-link-row{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-2) var(--space-3);border:1px solid var(--border);border-radius:var(--radius-sm);cursor:pointer}
+.cls-link-row:hover{background:var(--bg-hover)}
+.cls-link-row.is-on{border-color:var(--primary);background:rgb(var(--primary-rgb) / .1)}
+.cls-link-row input{flex:none;width:18px;height:18px;accent-color:var(--primary-fill)}
+.cls-link-none{display:grid;justify-items:start;gap:var(--space-1);padding:var(--space-3)}
+
+/* ------------------------------------------------------- the join page */
+.cls-join-page{display:grid;justify-items:center;gap:var(--space-2);width:min(100%,520px);margin:var(--space-6) auto;padding:var(--space-8) var(--space-6);text-align:center}
+.cls-join-page h1{margin:0;font-size:clamp(1.4rem,4vw,1.9rem);letter-spacing:-.03em;overflow-wrap:anywhere}
+.cls-join-kicker{margin:var(--space-2) 0 0;color:var(--primary-text);font-size:var(--text-xs);font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.cls-join-teacher{margin:0;color:var(--text-soft);font-weight:600}
+.cls-join-body{display:grid;justify-items:center;gap:var(--space-3);width:100%;margin-top:var(--space-3)}
+.cls-join-body>p{margin:0;color:var(--text-soft);line-height:1.5}
+.cls-join-auth{width:100%;text-align:left}
+.cls-join-state{display:inline-flex;align-items:center;gap:var(--space-2);font-weight:700}
+.cls-join-state.is-ok{color:var(--ok-text)}
+.cls-join-state.is-warn{color:var(--warn)}
+.cls-join-problem{margin:0;color:var(--text-soft)}
+.cls-join-page .cls-join-form{width:100%;max-width:none}
+.cls-join-button{display:inline-flex;align-items:center;gap:var(--space-2);min-height:46px;padding:0 var(--space-6)}
+
+/* Attendance opened from a classroom says which class it is for. */
+.att-class-note{margin:0 0 var(--space-3);padding:var(--space-2-5) var(--space-3);border-radius:var(--radius-sm);background:rgb(var(--primary-rgb) / .1);color:var(--text-soft);font-size:var(--text-sm)}
+.att-class-note strong{color:var(--text)}
+
+@media (prefers-reduced-motion:reduce){.cls-card,.cls-card-go,.cls-code.is-button,.cls-waiting,.cls-invite,.cls-qr-code,.cls-tabs button,.cls-word,.cls-gear-button svg{transition:none}}
+
+/* The Students toolbar has four controls: below a laptop's width its search takes a row of its own. */
+@media (max-width:900px){
+  .cls-members .cls-panel-bar .search-field{flex-basis:100%;max-width:none}
+}
+/* Narrower than a laptop: the tabs get a row of their own under the name. */
+@media (max-width:1023px){
+  .cls-head-main{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"copy menu" "tabs tabs"}
+  .cls-head-main>.cls-tabs{justify-self:start}
+}
+/* A phone: the tabs fill the row, shared out across them. */
+@media (max-width:560px){
+  /* The top line keeps to one row: tighter, without its divider. */
+  [data-area] .cls-topline{column-gap:var(--space-2)}
+  .cls-topline .dashboard-topline-sep{display:none}
+  .cls-head-main>.cls-tabs{justify-self:stretch}
+  .cls-tabs button{--pad-rest:var(--space-3);--pad-press:var(--space-4);--pad-give:var(--space-2);flex:1 1 auto}
+  .cls-head-text{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+}
+
+/* ---------------------------------------------------------- narrower */
+@media (max-width:760px){
+  .cls-col-joined{display:none}
+}
+@media (max-width:560px){
+  .cls-panel-bar{padding:var(--space-3)}
+  .cls-panel-bar .search-field{flex-basis:100%;max-width:none}
+  /* With a search, the gear shares its row (the line of tools below stays whole) instead of wrapping alone. */
+  .cls-panel-bar:has(.search-field) .search-field{flex:1 1 calc(100% - var(--control-height) - var(--space-4))}
+  .cls-panel-bar:has(.search-field) .cls-gear{order:1}
+  .cls-panel-bar:has(.search-field)>:not(.search-field,.cls-gear){order:2}
+  .cls-add{margin-left:0}
+  .cls-item{flex-wrap:wrap;padding:var(--space-3)}
+  .cls-item-main{flex:1 1 140px}
+  .cls-item-actions{margin-left:auto}
+  .cls-item-main strong{white-space:normal}
+  .cls-table thead{display:none}
+  .cls-table,.cls-table tbody{display:block}
+  .cls-table tr{display:grid;grid-template-columns:1fr auto auto;gap:var(--space-1) var(--space-3);align-items:center;padding:var(--space-2-5) var(--space-3);border-bottom:1px solid var(--border)}
+  .cls-table tr:last-child{border-bottom:0}
+  .cls-table td{padding:0;border:0}
+  .cls-table td:first-child{grid-column:1 / -1}
+  .cls-col-num,.cls-col-actions{width:auto}
+  /* The column headings are gone on a phone: each figure says what it is. */
+  .cls-table td[data-label]::before{content:attr(data-label);display:block;color:var(--text-muted);font-size:var(--text-xs);font-weight:700;text-align:right}
+  .cls-join-card{padding:var(--space-4)}
+  .student-analysis-sheet.cls-dialog{padding:var(--space-5) var(--space-4)}
+  .cls-compose-topic{flex:1 1 140px;width:auto}
+  .cls-compose-actions{flex-basis:100%;justify-content:flex-end}
+  .cls-compose-title{padding:var(--space-3-5) var(--space-4) var(--space-1)}
+  .cls-editor{padding:var(--space-2) var(--space-4) var(--space-3)}
+  .cls-editor-placeholder{right:var(--space-4);left:var(--space-4)}
+  .cls-linkform{grid-template-columns:1fr}
+}
+@media (max-width:420px){
+  .cls-join-form{flex-wrap:wrap}
+  .cls-join-form .button{flex:1}
+}
+
+/* ------------------------------------------------- the class's quizzes */
+/* Search and the filter on the left; Add existing, Create quiz and the gear together on the right. */
+.cls-quiz-bar .search-field{flex:1 1 220px;max-width:380px}
+.cls-bar-end{display:flex;flex:none;align-items:center;gap:var(--space-2);margin-left:auto}
+.cls-quiz-bar .cls-add{margin-left:0}
+/* A quiz: a stripe in its status's colour down its left edge (the words say it too), and a bar of how many handed in. */
+.cls-quiz{position:relative;padding-left:var(--space-5)}
+.cls-quiz::before{content:"";position:absolute;top:var(--space-3);bottom:var(--space-3);left:0;width:3px;border-radius:0 var(--radius-pill) var(--radius-pill) 0;background:var(--grip)}
+.cls-quiz.is-live::before{background:var(--ok);box-shadow:0 0 0 3px rgb(var(--ok-rgb) / .16)}
+.cls-quiz.is-scheduled::before{background:var(--primary)}
+.cls-quiz.is-completed::before{background:var(--text-muted)}
+.cls-quiz.is-archived::before{background:var(--border-strong)}
+.cls-quiz.is-archived .cls-item-main strong{color:var(--text-soft)}
+.cls-meter{display:block;width:min(240px,100%);height:4px;margin-top:var(--space-1-5);overflow:hidden;border-radius:var(--radius-pill);background:var(--bg-input)}
+.cls-meter>span{display:block;height:100%;border-radius:inherit;background:var(--primary);transition:width var(--dur-panel) var(--ease-out)}
+.cls-quiz.is-live .cls-meter>span{background:var(--ok)}
+.cls-step{min-width:112px;justify-content:center}
+/* A phone: search and the filter share a row, the filter down to its icon with a badge for how many are ticked
+   (as on the Quizzes page); the buttons below share theirs; each quiz's action sits under its name, full width. */
+@media (max-width:560px){
+  .cls-panel-bar.cls-quiz-bar .search-field{flex:1 1 0;max-width:none}
+  :is(.cls-quiz-bar,.cls-toolbar) :is(.toolbar-text,.toolbar-chevron){display:none}
+  :is(.cls-quiz-bar,.cls-toolbar) .filter-trigger{width:44px;min-width:44px;max-width:44px;padding:0;gap:0;justify-content:center}
+  :is(.cls-quiz-bar,.cls-toolbar) .filter-trigger-badge{display:block}
+  .cls-toolbar{flex-wrap:nowrap}
+  .cls-toolbar .search-field{flex:1 1 0;max-width:none}
+  .cls-quiz-bar .cls-bar-end{flex:1 1 100%;margin-left:0}
+  .cls-quiz-bar .cls-bar-end>.button{flex:1 1 0;justify-content:center;padding-inline:var(--space-3);white-space:nowrap}
+  .cls-quiz-bar .cls-bar-end>.button svg{display:none}
+  .cls-quiz{padding-left:var(--space-4)}
+  .cls-quiz .cls-item-main{flex:1 1 100%}
+  .cls-quiz .cls-item-actions{width:100%;margin-left:0}
+  .cls-quiz .cls-step{flex:1;min-width:0}
+}
+@media (prefers-reduced-motion:reduce){.cls-meter>span,.cls-expiring,.cls-card::before{transition:none}}

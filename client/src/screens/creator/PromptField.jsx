@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Bold, List, ListOrdered } from 'lucide-react';
 import { RichText, hasFormatting } from '../../components/RichText.jsx';
-import { InfoTip } from '../../components/InfoTip.jsx';
+import { HoverText } from '../../components/useHoverHint.jsx';
 import { continueList, toggleBold, toggleList } from '../../lib/text-format.js';
 
 /**
@@ -9,7 +9,7 @@ import { continueList, toggleBold, toggleList } from '../../lib/text-format.js';
  * lists (Enter starts a new line, and the next item inside a list), and a
  * preview of how students will see it once it has any formatting.
  */
-export function PromptField({ value, onChange, label = 'Question' }) {
+export function PromptField({ value, onChange, label = 'Question', name = 'prompt' }) {
   const box = useRef(null);
   // The selection to put back once the edited text has rendered.
   const restore = useRef(null);
@@ -46,12 +46,11 @@ export function PromptField({ value, onChange, label = 'Question' }) {
   return (
     <div className="prompt-field">
       <div className="prompt-field-head">
-        <span className="field-label-row">
-          <span className="field-label">{label}</span>
-          <InfoTip label="Formatting">
+        <span className="field-label">
+          <HoverText info={<>
             Written as plain text: **bold**, a new line, &quot;- &quot; for bullet points, &quot;1. &quot; for numbered lists - or use
             the buttons. Enter in a list starts its next item.
-          </InfoTip>
+          </>}>{label}</HoverText>
         </span>
         <div className="prompt-tools" role="toolbar" aria-label="Formatting">
           <button type="button" title="Bold (Ctrl+B)" aria-label="Bold" onMouseDown={keepSelection} onClick={() => apply(toggleBold)}><Bold size={16} aria-hidden="true"/></button>
@@ -59,7 +58,7 @@ export function PromptField({ value, onChange, label = 'Question' }) {
           <button type="button" title="Numbered list" aria-label="Numbered list" onMouseDown={keepSelection} onClick={() => apply((text, start, end) => toggleList(text, start, end, 'numbered'))}><ListOrdered size={16} aria-hidden="true"/></button>
         </div>
       </div>
-      <textarea ref={box} className="text-area" value={value} required aria-label={label} onChange={(event) => onChange(event.target.value)} onKeyDown={onKeyDown}/>
+      <textarea ref={box} className="text-area" name={name} value={value} required aria-label={label} onChange={(event) => onChange(event.target.value)} onKeyDown={onKeyDown}/>
       {hasFormatting(value) && (
         <div className="prompt-preview">
           <span>How students see it</span>

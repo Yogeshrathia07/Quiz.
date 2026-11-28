@@ -6,13 +6,14 @@ import { now } from '../lib/time.js';
 import { cleanText, coordinate, isSapId, normalizeSapId } from '../domain/test-builder.js';
 import {
   PASS_MS, adminSessionView, classRoster, currentRound, isFreshQrKey, isOpen, issuePass, phoneFingerprint, readPass,
-  registerKey, sessionSummary, studentSessionView
+  registerKey, rosterWithMembers, sessionSummary, studentSessionView
 } from '../domain/attendance.js';
 import { isGuestAccount, normalizeEmail } from '../auth/portal-auth.js';
 import { adminEmail } from '../data/test-repository.js';
 import { config } from '../config.js';
 import { classifyLocationCheck } from './attempt-service.js';
 import { issueGuestSession, sapIdForStudent } from './registration-service.js';
+import { classRosterMembers, ownedClassCode } from './classroom-service.js';
 
 const publicCode = () => `ATT-${randomId(5).toUpperCase().replace(/[-_]/g, 'X')}`;
 const passCookie = (code) => `attend_pass_${code}`;
@@ -20,17 +21,17 @@ const passCookie = (code) => `attend_pass_${code}`;
 const DEVICE_COOKIE = 'attend_device';
 const DEVICE_COOKIE_MS = 365 * 24 * 60 * 60_000;
 const adminView = (session) => adminSessionView(session, Date.now(), { linkBase: config.publicBaseUrl });
-const sessionByCode = (code) => attendanceSessions().findOne({ code: String(code || '').toUpperCase() });
+const sessionByCode = (code, projection) => attendanceSessions().findOne({ code: String(code || '').toUpperCase() }, projection ? { projection } : {});
 
-async function requireSession(code) {
-  const session = await sessionByCode(code);
+async function requireSession(code, projection) {
+  const session = await sessionByCode(code, projection);
   if (!session) throw new PublicTestError(404, 'This attendance session does not exist.');
   return session;
 }
 
-/** A session is only visible to the admin who created it. */
-async function requireOwnedSession(req, code) {
-  const session = await requireSession(code);
+/** A session is only visible to the admin who created it. `projection`: only the fields needed (ownerEmail is always read). */
+async function requireOwnedSession(req, code, projection) {
+  const session = await requireSession(code, projection && { ...projection, code: 1, ownerEmail: 1 });
   if (session.ownerEmail !== adminEmail(req)) throw new PublicTestError(404, 'This attendance session does not exist.');
   return session;
 }
@@ -76,6 +77,8 @@ export async function createAttendance(req, raw = {}) {
     allowGuests: raw.allowGuests === true,
     oneMarkPerPhone: raw.oneMarkPerPhone === true,
     ...readVenue(raw),
+    // A classroom's session: its students are the register (classRosterFor).
+    ...(raw.classCode ? { classCode: await ownedClassCode(req, raw.classCode) } : {}),
     secret: randomId(24),
     rounds: [{ number: 1, openedAt, closedAt: null }],
     marks: []
@@ -96,7 +99,15 @@ export async function attendanceSettings(req, code, raw = {}) {
   if (raw.allowGuests !== undefined) set.allowGuests = raw.allowGuests === true;
   if (raw.oneMarkPerPhone !== undefined) set.oneMarkPerPhone = raw.oneMarkPerPhone === true;
   if (raw.locationRequired !== undefined) Object.assign(set, readVenue(raw));
-  if (Object.keys(set).length) await attendanceSessions().updateOne({ code: session.code }, { $set: set });
+  const unset = {};
+  if (raw.classCode !== undefined) {
+    const classCode = await ownedClassCode(req, raw.classCode);
+    if (classCode) set.classCode = classCode;
+    else unset.classCode = '';
+  }
+  if (Object.keys(set).length || Object.keys(unset).length) {
+    await attendanceSessions().updateOne({ code: session.code }, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) });
+  }
   return attendanceForAdmin(req, session.code);
 }
 
@@ -168,7 +179,8 @@ const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * closest first, each saying whether they are already on this session.
  */
 export async function searchPeople(req, code, rawQuery) {
-  const session = await requireOwnedSession(req, code);
+  // Only who is already on it - not every mark's phone and place - for each keystroke.
+  const session = await requireOwnedSession(req, code, { 'marks.email': 1 });
   const query = String(rawQuery ?? '').trim().slice(0, 80);
   if (query.length < 2) return { people: [] };
   // What was typed, escaped and matched as plain text, ignoring case.
@@ -202,27 +214,6 @@ export async function searchPeople(req, code, rawQuery) {
   return { people };
 }
 
-/** Someone with a portal account, found by their SAP ID or college email. */
-async function collegeStudent(rawLookup) {
-  const lookup = String(rawLookup ?? '').trim();
-  if (!lookup) throw new PublicTestError(400, 'Enter the student\'s SAP ID or college email.');
-  if (lookup.includes('@')) {
-    const email = normalizeEmail(lookup);
-    const [profile, account] = await Promise.all([studentProfiles().findOne({ email }), accounts().findOne({ _id: email })]);
-    if (!profile && !account) {
-      throw new PublicTestError(404, `Nobody has signed in as ${email} yet. Add them as a guest instead.`, 'NOT_REGISTERED');
-    }
-    const name = String(profile?.displayName || account?.displayName || '').trim() || email;
-    return { email, name, sapId: isSapId(profile?.sapId) ? profile.sapId : null, isGuest: false };
-  }
-  const sapId = normalizeSapId(lookup);
-  const profile = await studentProfiles().findOne({ sapId });
-  if (!profile) throw new PublicTestError(404, `No registered student has SAP ID ${sapId}. Add them as a guest instead.`, 'NOT_REGISTERED');
-  const account = profile.displayName ? null : await accounts().findOne({ _id: profile.email });
-  const name = String(profile.displayName || account?.displayName || '').trim() || profile.email;
-  return { email: profile.email, name, sapId, isGuest: false };
-}
-
 /*
  * A SAP ID is compared only within its own kind: a guest's with other
  * guests' marks, a college student's with other college students'. A guest
@@ -240,11 +231,147 @@ function noPhoneClash(deviceId, deviceCookie) {
   return ids.length ? { marks: { $not: { $elemMatch: { status: { $ne: 'rejected' }, $or: ids } } } } : {};
 }
 
+/* ------------------------------------------------- adding people by hand */
+
+/** The most added in one request: a large class's absent list at once. */
+export const MAX_MANUAL_MARKS = 500;
+/** Why someone was left out, for the teacher's screen to tell apart (it treats ALREADY_MARKED as done). */
+const ALREADY_MARKED = 'ALREADY_MARKED';
+const REMOVED = 'REMOVED';
+
 /** Anyone else, by name and SAP ID - just as they would mark themselves as a guest. */
-async function guestStudent(raw) {
-  const name = cleanText(raw.name, 'Name', 2, 120);
-  const sapId = normalizeSapId(raw.sapId);
-  return { email: null, name, sapId, isGuest: true };
+const guestStudent = (raw) => ({ email: null, name: cleanText(raw.name, 'Name', 2, 120), sapId: normalizeSapId(raw.sapId), isGuest: true });
+
+/** What one entry asks for, before anything is looked up: a guest as given, or a college student's email or SAP ID. */
+function readEntry(raw) {
+  if (raw?.as === 'guest') return { person: guestStudent(raw) };
+  const lookup = String(raw?.lookup ?? '').trim();
+  if (!lookup) throw new PublicTestError(400, 'Enter the student\'s SAP ID or college email.');
+  return lookup.includes('@') ? { email: normalizeEmail(lookup) } : { sapId: normalizeSapId(lookup) };
+}
+
+/**
+ * Who each entry is. College students - however many - are found by email or
+ * SAP ID in a few queries run side by side, and bring their own name. An entry
+ * that cannot be read, or names nobody registered, becomes its error.
+ */
+async function resolvePeople(rawPeople) {
+  const entries = rawPeople.map((raw) => {
+    try {
+      return readEntry(raw);
+    } catch (error) {
+      if (!(error instanceof PublicTestError)) throw error;
+      return { error };
+    }
+  });
+  const emails = [...new Set(entries.filter((entry) => entry.email).map((entry) => entry.email))];
+  const sapIds = [...new Set(entries.filter((entry) => entry.sapId).map((entry) => entry.sapId))];
+  const fields = { email: 1, displayName: 1, sapId: 1 };
+  const [byEmail, accountList, bySapId] = await Promise.all([
+    emails.length ? studentProfiles().find({ email: { $in: emails } }).project(fields).toArray() : [],
+    emails.length ? accounts().find({ _id: { $in: emails } }).project({ displayName: 1 }).toArray() : [],
+    sapIds.length ? studentProfiles().find({ sapId: { $in: sapIds } }).project(fields).toArray() : []
+  ]);
+  const accountOf = new Map(accountList.map((account) => [account._id, account]));
+  // A profile found by SAP ID without a name takes its account's.
+  const unnamed = bySapId.filter((profile) => !profile.displayName && !accountOf.has(profile.email)).map((profile) => profile.email);
+  if (unnamed.length) {
+    for (const account of await accounts().find({ _id: { $in: unnamed } }).project({ displayName: 1 }).toArray()) accountOf.set(account._id, account);
+  }
+  const profileByEmail = new Map(byEmail.map((profile) => [profile.email, profile]));
+  const profileBySapId = new Map(bySapId.map((profile) => [profile.sapId, profile]));
+  const nameOf = (profile, email) => String(profile?.displayName || accountOf.get(email)?.displayName || '').trim() || email;
+  return entries.map((entry) => {
+    if (entry.error || entry.person) return entry;
+    if (entry.email) {
+      const profile = profileByEmail.get(entry.email);
+      if (!profile && !accountOf.has(entry.email)) {
+        return { error: new PublicTestError(404, `Nobody has signed in as ${entry.email} yet. Add them as a guest instead.`, 'NOT_REGISTERED') };
+      }
+      return { person: { email: entry.email, name: nameOf(profile, entry.email), sapId: isSapId(profile?.sapId) ? profile.sapId : null, isGuest: false } };
+    }
+    const profile = profileBySapId.get(entry.sapId);
+    if (!profile) return { error: new PublicTestError(404, `No registered student has SAP ID ${entry.sapId}. Add them as a guest instead.`, 'NOT_REGISTERED') };
+    return { person: { email: profile.email, name: nameOf(profile, profile.email), sapId: entry.sapId, isGuest: false } };
+  });
+}
+
+/**
+ * Each person's new mark - unless they are on the session already, or earlier
+ * in this same list - and why each one left out was. Checked against the
+ * session as read: the write itself checks again.
+ */
+function planMarks(session, resolved, rawPeople) {
+  const byEmail = new Map();
+  const bySapId = new Map();
+  const sapKey = (sapId, isGuest) => `${isGuest ? 'guest' : 'college'}:${sapId}`;
+  const hold = (mark) => {
+    if (mark.email) byEmail.set(mark.email, mark);
+    if (mark.sapId) bySapId.set(sapKey(mark.sapId, mark.isGuest), mark);
+  };
+  (session.marks || []).forEach(hold);
+  const round = currentRound(session)?.number || 1;
+  const markedAt = now();
+  const marks = [];
+  const skipped = [];
+  for (const [index, entry] of resolved.entries()) {
+    const raw = rawPeople[index];
+    const leaveOut = (error, name) => skipped.push({ index, name: String(name || raw?.name || raw?.lookup || '').slice(0, 120), error });
+    if (entry.error) {
+      leaveOut(entry.error);
+      continue;
+    }
+    const { email, name, sapId, isGuest } = entry.person;
+    const clash = (email && byEmail.get(email)) || (sapId && bySapId.get(sapKey(sapId, isGuest)));
+    if (clash) {
+      leaveOut(clash.status === 'rejected'
+        ? new PublicTestError(409, `${clash.name} was removed from this class. Use Restore on their row instead.`, REMOVED)
+        : new PublicTestError(409, `${clash.name} is already marked.`, ALREADY_MARKED), name);
+      continue;
+    }
+    const mark = {
+      id: randomId(12), email, name, sapId, isGuest, status: 'present', round, markedAt, confirmedAt: markedAt,
+      rejectedAt: null, location: null, deviceId: null, addedByTeacher: true
+    };
+    hold(mark);
+    marks.push(mark);
+  }
+  return { marks, skipped };
+}
+
+/** The write lands only if none of these people has been marked since the session was read. */
+function noneMarkedYet(marks) {
+  const emails = marks.map((mark) => mark.email).filter(Boolean);
+  const sapIdsOf = (guest) => marks.filter((mark) => mark.sapId && Boolean(mark.isGuest) === guest).map((mark) => mark.sapId);
+  const [guestSapIds, collegeSapIds] = [sapIdsOf(true), sapIdsOf(false)];
+  const rules = [
+    emails.length && { 'marks.email': { $nin: emails } },
+    guestSapIds.length && { marks: { $not: { $elemMatch: { sapId: { $in: guestSapIds }, isGuest: true } } } },
+    collegeSapIds.length && { marks: { $not: { $elemMatch: { sapId: { $in: collegeSapIds }, isGuest: { $ne: true } } } } }
+  ].filter(Boolean);
+  return rules.length ? { $and: rules } : {};
+}
+
+/**
+ * Everyone who can be added, in one write however many there are. A student
+ * may scan at this very moment: the write then finds them and does not land,
+ * the session is read again, and the rest go in - never anyone twice.
+ */
+async function addMarks(session, rawPeople) {
+  const resolved = await resolvePeople(rawPeople);
+  let current = session;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const { marks, skipped } = planMarks(current, resolved, rawPeople);
+    if (!marks.length) return { latest: current, added: marks, skipped };
+    const latest = await attendanceSessions().findOneAndUpdate(
+      { code: current.code, ...noneMarkedYet(marks) },
+      { $push: { marks: { $each: marks } } },
+      { returnDocument: 'after' }
+    );
+    if (latest) return { latest, added: marks, skipped };
+    current = await requireSession(current.code);
+  }
+  throw new PublicTestError(503, 'Attendance is very busy right now. Try again in a moment.', 'SERVER_BUSY');
 }
 
 /**
@@ -254,66 +381,27 @@ async function guestStudent(raw) {
  * it too. The teacher's word is final, so it is present at once.
  */
 export async function addManualMark(req, code, raw = {}) {
-  const session = await requireOwnedSession(req, code);
-  const { name, isGuest } = await pushManualMark(session, raw);
-  return { ...(await attendanceForAdmin(req, session.code)), added: { name, isGuest } };
+  const { latest, added, skipped } = await addMarks(await requireOwnedSession(req, code), [raw]);
+  if (skipped.length) throw skipped[0].error;
+  return { session: adminView(latest), added: { name: added[0].name, isGuest: added[0].isGuest } };
 }
 
 /**
- * Several at once - the absent list's "Mark present". Each is added as
- * addManualMark would; anyone who cannot be (marked meanwhile, no longer
- * registered) is skipped and named.
+ * Several at once - the absent list's "Mark present", and the queue of people
+ * added on the teacher's screen. Anyone who cannot be added (marked meanwhile,
+ * removed, not registered) is skipped and named, with `index` - where they
+ * were in the list - and a `code` to act on.
  */
 export async function addManualMarks(req, code, rawPeople) {
   const session = await requireOwnedSession(req, code);
-  const people = (Array.isArray(rawPeople) ? rawPeople : []).slice(0, 500);
+  const people = (Array.isArray(rawPeople) ? rawPeople : []).slice(0, MAX_MANUAL_MARKS);
   if (!people.length) throw new PublicTestError(400, 'Choose who to mark present.');
-  let added = 0;
-  const skipped = [];
-  for (const person of people) {
-    try {
-      // Each against the session as it now is: the one before has just landed.
-      await pushManualMark(await requireSession(session.code), person);
-      added += 1;
-    } catch (error) {
-      if (!(error instanceof PublicTestError)) throw error;
-      skipped.push({ name: String(person?.name || person?.lookup || '').slice(0, 120), reason: error.message });
-    }
-  }
-  return { ...(await attendanceForAdmin(req, session.code)), added, skipped };
-}
-
-async function pushManualMark(session, raw = {}) {
-  const { email, name, sapId, isGuest } = raw.as === 'guest' ? await guestStudent(raw) : await collegeStudent(raw.lookup);
-  const clash = (session.marks || []).find((mark) => sameSapId(mark, sapId, isGuest) || (email && mark.email === email));
-  if (clash) {
-    throw new PublicTestError(409, clash.status === 'rejected'
-      ? `${clash.name} was removed from this class. Use Restore on their row instead.`
-      : `${clash.name} is already marked.`);
-  }
-  const markedAt = now();
-  const mark = {
-    id: randomId(12),
-    email,
-    name,
-    sapId,
-    isGuest,
-    status: 'present',
-    round: currentRound(session)?.number || 1,
-    markedAt,
-    confirmedAt: markedAt,
-    rejectedAt: null,
-    location: null,
-    deviceId: null,
-    addedByTeacher: true
+  const { latest, added, skipped } = await addMarks(session, people);
+  return {
+    session: adminView(latest),
+    added: added.length,
+    skipped: skipped.map(({ index, name, error }) => ({ index, name, reason: error.message, code: error.code || null }))
   };
-  // The student may scan at this very moment: only one of the two lands.
-  const { modifiedCount } = await attendanceSessions().updateOne(
-    { code: session.code, ...noSapIdClash(sapId, isGuest), ...(email ? { 'marks.email': { $ne: email } } : {}) },
-    { $push: { marks: mark } }
-  );
-  if (!modifiedCount) throw new PublicTestError(409, `${name} has just marked themselves.`);
-  return { name, isGuest };
 }
 
 export async function deleteAttendance(req, code) {
@@ -341,18 +429,22 @@ export async function attendanceRegisterData(req, raw = {}) {
 /**
  * The class this session belongs to - this teacher's other sessions with the
  * same title - as a roster: everyone seen in them. Whoever is on it but on
- * none of this session's marks is absent from it.
+ * none of this session's marks is absent from it. A classroom's session
+ * (domain/classroom.js) takes the classroom's other sessions instead, and
+ * everyone in the classroom is on its roster, whether seen before or not.
  */
 export async function attendanceRoster(req, code) {
   return classRosterFor(await requireOwnedSession(req, code));
 }
 
 async function classRosterFor(session) {
+  const sameClass = session.classCode ? { classCode: session.classCode } : { title: session.title };
   const others = await attendanceSessions()
-    .find({ ownerEmail: session.ownerEmail, title: session.title, code: { $ne: session.code } })
+    .find({ ownerEmail: session.ownerEmail, ...sameClass, code: { $ne: session.code } })
     .project({ createdAt: 1, 'marks.name': 1, 'marks.email': 1, 'marks.sapId': 1, 'marks.isGuest': 1, 'marks.status': 1 })
     .toArray();
-  return classRoster(others);
+  const roster = classRoster(others);
+  return session.classCode ? rosterWithMembers(roster, await classRosterMembers(session.classCode)) : roster;
 }
 
 /**

@@ -24,7 +24,7 @@
 [data-area="portal"] .notice,[data-area="portal"] .schedule-banner,[data-area="portal"] .nav-dropdown,[data-area="portal"] .menu-items,
 [data-area="portal"] .dash-stats>div{border-radius:var(--r-md)}
 [data-area="portal"] .button,[data-area="portal"] .text-input,[data-area="portal"] .text-area,[data-area="portal"] .select,
-[data-area="portal"] .quick-picks button,[data-area="portal"] .stepper{border-radius:var(--r-sm)}
+[data-area="portal"] .quick-picks button{border-radius:var(--r-sm)}
 
 /* Labels:sentence case, and only the ones that carry information are left in the markup */
 [data-area="portal"] .eyebrow{text-transform:none;letter-spacing:0;font-size:var(--text-sm);font-weight:700}

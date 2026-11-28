@@ -10,6 +10,7 @@ import { FilterMenu } from '../../components/FilterMenu.jsx';
 import { applyFilters } from '../../lib/filters.js';
 import { Skeleton } from '../../components/Skeleton.jsx';
 import { ClassComparison } from './ClassComparison.jsx';
+import { FeedbackCard } from './FeedbackCard.jsx';
 
 /**
  * The Excel of their answers, as a round green button. Offered once the test
@@ -255,6 +256,7 @@ export function ResultScreen({ result }) {
         <p>{result.message || 'Your marks are not available yet.'}</p>
         <p className="help">This page checks automatically when marks become available.</p>
         <IntegrityLine result={result}/>
+        <FeedbackCard key={result.id} attemptId={result.id} given={result.feedback}/>
       </section>
     );
   }
@@ -282,6 +284,7 @@ export function ResultScreen({ result }) {
         <p className="help">Answered {result.answered} of {result.totalQuestions} · submitted {dateTime(result.submittedAt)}</p>
         <IntegrityLine result={result}/>
         {result.canDownload && <ResultInsights code={result.code}/>}
+        <FeedbackCard key={result.id} attemptId={result.id} given={result.feedback}/>
       </div>
       {result.canDownload && <AnswerReview code={result.code}/>}
     </section>

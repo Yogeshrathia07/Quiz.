@@ -2,6 +2,7 @@ import { PassThrough } from 'node:stream';
 import ExcelJS from 'exceljs';
 import { integrityCells, integrityHeaders } from '../domain/integrity.js';
 import { oneLine, plainText } from '../domain/rich-text.js';
+import { NO_LOCATION_WORDS, mapLink } from '../domain/location-log.js';
 
 /**
  * The admin's Excel export. One workbook, one sheet per question you might ask
@@ -517,6 +518,46 @@ async function activitySheet(workbook, dashboard) {
   sheet.commit?.();
 }
 
+/**
+ * Where every student was, check by check: each try at Begin (refused ones
+ * too - from where they tried to get in) and each reading on the paper, with
+ * the position, how sure it was, how far from the venue, a map, and anything
+ * that looks like a faked location (domain/location-log.js).
+ */
+async function locationsSheet(workbook, dashboard) {
+  const { test } = dashboard;
+  const sheet = sheetTitle(workbook, 'Locations', `${test.title} — where every student was, check by check`, test, 13);
+  columns(sheet, [26, 32, 14, 20, 18, 18, 30, 13, 13, 13, 15, 52, 12], { 4: 'yyyy-mm-dd hh:mm:ss', 8: '0.000000', 9: '0.000000' });
+  sheet.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 12 } };
+  const rows = dashboard.locations || [];
+  const headerRow = sheet.getRow(4);
+  headerRow.values = ['Student', 'College email', 'SAP ID', 'Time', 'Taken when', 'Reading', 'At Begin', 'Latitude', 'Longitude', 'Accuracy (m)', 'From the venue (m)', 'Check', 'Map'];
+  styleHeader(headerRow);
+  if (!rows.length) emptyNote(sheet, 'No location was checked for this test yet.');
+  for (const [index, reading] of rows.entries()) {
+    const known = reading.latitude !== null && reading.longitude !== null;
+    const row = sheet.addRow([
+      reading.studentName,
+      reading.email,
+      reading.sapId,
+      asDate(reading.at),
+      TRIGGER_WORDS[reading.trigger] || reading.trigger || '',
+      READING_WORDS[reading.status] || '',
+      beginWords(reading),
+      known ? reading.latitude : '',
+      known ? reading.longitude : '',
+      reading.accuracyMeters ?? '',
+      reading.distanceMeters ?? '',
+      flagWords(reading),
+      known ? { text: 'Open map', hyperlink: mapLink(reading.latitude, reading.longitude) } : 'No position'
+    ]);
+    if (known) row.getCell(13).font = { color: { argb: 'FF1598D1' }, underline: true };
+    styleDataRow(row, index % 2 === 1, !known);
+    await done(row, index);
+  }
+  sheet.commit?.();
+}
+
 /* ------------------------------------------ the Marks sheet: marking in Excel */
 
 /**
@@ -647,6 +688,7 @@ export async function buildTestSpreadsheet(dashboard) {
   await responsesSheet(workbook, dashboard);
   await integrityLogSheet(workbook, dashboard);
   await activitySheet(workbook, dashboard);
+  if (dashboard.test?.locationRequired || dashboard.locations?.length) await locationsSheet(workbook, dashboard);
   await workbook.commit();
   await finished;
   return Buffer.concat(chunks);
@@ -904,10 +946,10 @@ function auditSheets(workbook, { test, student, integrity, activity, location, l
   locationSheet.getColumn(2).width = 48;
   [12, 16].forEach((rowNumber) => { locationSheet.getCell(`B${rowNumber}`).numFmt = 'yyyy-mm-dd hh:mm:ss'; });
 
-  // Every reading taken while the paper was open, with where it was and a map link.
+  // Every try at Begin and every reading taken while the paper was open, with where it was and a map link.
   if (!location && !locationTrail.length) return;
-  const readingsSheet = sheetTitle(workbook, 'Locations', `${test.title} — ${student.name}'s location readings`, test);
-  readingsSheet.getRow(4).values = ['When', 'Latitude', 'Longitude', 'Accuracy (m)', 'From the venue (m)', 'Reading', 'Taken when', 'Map'];
+  const readingsSheet = sheetTitle(workbook, 'Locations', `${test.title} — ${student.name}'s location readings`, test, 10);
+  readingsSheet.getRow(4).values = ['When', 'Latitude', 'Longitude', 'Accuracy (m)', 'From the venue (m)', 'Reading', 'Taken when', 'Map', 'At Begin', 'Check'];
   styleHeader(readingsSheet.getRow(4));
   if (locationTrail.length) {
     locationTrail.forEach((reading) => {
@@ -915,8 +957,9 @@ function auditSheets(workbook, { test, student, integrity, activity, location, l
       const row = readingsSheet.addRow([
         asDate(reading.at), known ? reading.latitude : '', known ? reading.longitude : '',
         reading.accuracyMeters ?? '', reading.distanceMeters ?? '',
-        READING_WORDS[reading.status] || reading.status, TRIGGER_WORDS[reading.trigger] || reading.trigger || '',
-        known ? { text: 'Open map', hyperlink: `https://www.google.com/maps?q=${reading.latitude},${reading.longitude}` } : 'No reading'
+        READING_WORDS[reading.status] || reading.status || '', TRIGGER_WORDS[reading.trigger] || reading.trigger || '',
+        known ? { text: 'Open map', hyperlink: mapLink(reading.latitude, reading.longitude) } : 'No reading',
+        beginWords(reading), flagWords(reading)
       ]);
       if (known) row.getCell(8).font = { color: { argb: 'FF1598D1' }, underline: true };
     });
@@ -924,13 +967,19 @@ function auditSheets(workbook, { test, student, integrity, activity, location, l
   } else {
     emptyNote(readingsSheet, 'No readings were kept for this paper.');
   }
-  [22, 14, 14, 14, 18, 22, 22, 14].forEach((width, index) => { readingsSheet.getColumn(index + 1).width = width; });
+  [22, 14, 14, 14, 18, 22, 22, 14, 30, 52].forEach((width, index) => { readingsSheet.getColumn(index + 1).width = width; });
   readingsSheet.getColumn(1).numFmt = 'yyyy-mm-dd hh:mm:ss';
   readingsSheet.getColumn(2).numFmt = '0.000000';
   readingsSheet.getColumn(3).numFmt = '0.000000';
-  readingsSheet.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 7 } };
+  readingsSheet.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 10 } };
 }
 
 const READING_WORDS = { inRange: 'At the venue', outOfRange: 'Away from the venue', inconclusive: 'Could not tell' };
-const TRIGGER_WORDS = { start: 'Began', timer: 'Regular check', question: 'Changed question', manual: 'Checked again', blocked: 'While shut out', submit: 'At submit' };
+const TRIGGER_WORDS = { begin: 'Tried to begin', start: 'Began', timer: 'Regular check', question: 'Changed question', manual: 'Checked again', blocked: 'While shut out', submit: 'At submit' };
+/** What a try at Begin came to; blank for a reading on the paper. */
+const BEGIN_RESULTS = { allowed: 'Let in', excepted: 'Let in by a location exception', outside: 'Refused: outside the venue', imprecise: 'Refused: only an approximate location' };
+const beginWords = (reading) => (reading.source !== 'begin' ? ''
+  : BEGIN_RESULTS[reading.result] || `Refused: no location (${NO_LOCATION_WORDS[reading.result] || NO_LOCATION_WORDS.unknown})`);
+/** Anything that looks like a faked location, in words. */
+const flagWords = (reading) => (reading.flags || []).map((flag) => flag.text).join('; ');
 

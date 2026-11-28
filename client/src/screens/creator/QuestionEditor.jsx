@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { ImagePlus, Plus, Star, X } from 'lucide-react';
 import { ChoiceCards } from '../../components/FormControls.jsx';
+import { HoverText } from '../../components/useHoverHint.jsx';
 import { PromptField } from './PromptField.jsx';
 import {
   MAX_OPTIONS, MIN_OPTIONS, QUESTION_TYPES, marksLabel, questionMarksFor, withOptionAdded, withOptionRemoved
@@ -113,12 +114,13 @@ function OptionsEditor({ question, index, onToggleCorrect, update }) {
   return (
     <div className="option-editor" role="group" aria-labelledby={`question-${index}-options-label`}>
       <div className="option-editor-head">
-        <span className="field-label" id={`question-${index}-options-label`}>Options</span>
+        <span className="field-label" id={`question-${index}-options-label`}>
+          <HoverText info={single ? 'Tick the one correct answer.' : 'Tick every correct answer.'}>Options</HoverText>
+        </span>
         <span className="option-count">{count} of {MAX_OPTIONS}</span>
       </div>
-      <p className={`help${noneCorrect ? ' is-warning' : ''}`}>
-        {noneCorrect ? 'Tick the correct answer before you save.' : single ? 'Tick the one correct answer.' : 'Tick every correct answer.'}
-      </p>
+      {/* Said only when it needs doing. */}
+      {noneCorrect && <p className="help is-warning">Tick the correct answer before you save.</p>}
       {question.options.map((option, optionIndex) => (
         <div key={optionIndex} className="option-edit-row">
           <input
@@ -205,7 +207,6 @@ export function QuestionEditor({ question, index, canRemove, onChange, onRemove,
         value={question.type}
         onChange={changeType}
         options={QUESTION_TYPES.map((type) => ({ value: type, title: TYPE_TITLES[type], description: TYPE_ABOUT[type] }))}
-        hint
       />
 
       <div className="question-settings">

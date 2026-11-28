@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Archive, ArchiveRestore, ArrowDownAZ, BarChart3, CalendarClock, CalendarDays, CircleCheck, ClipboardList, Copy,
-  Eye, EyeOff, FileCheck2, Hourglass, Lock, MoreVertical, PenLine, Plus, Radio, Search, Settings2, Trash2, UserCheck, UserX, Users
+  Archive, ArchiveRestore, ArrowDownAZ, ArrowRight, BarChart3, CalendarClock, CalendarDays, CircleCheck, ClipboardList, Copy,
+  Eye, EyeOff, FileCheck2, Hourglass, Lock, MonitorPlay, MoreVertical, PenLine, Plus, Radio, Search, Settings2, Trash2, UserCheck, UserX, Users
 } from 'lucide-react';
 import { api, downloadSpreadsheet, post } from '../../lib/api.js';
 import { loadCached, prefetch, useCached } from '../../lib/cache.js';
@@ -16,7 +16,7 @@ import { Modal } from '../../components/Modal.jsx';
 import { Skeleton } from '../../components/Skeleton.jsx';
 import { MyTestsList } from '../student/MyResultsScreen.jsx';
 import {
-  ARCHIVED, TEST_FILTERS, USUAL_TEST_SORT, papersToMark, quizFacts, sortTests, statusOf, testFiltersFrom, unlessArchivedTicked
+  ARCHIVED, TEST_FILTERS, USUAL_TEST_SORT, nextStepOf, papersToMark, quizFacts, sortTests, statusOf, testFiltersFrom, unlessArchivedTicked
 } from './test-filters.js';
 
 /* ------------------------------------------------------------ helpers */
@@ -57,16 +57,20 @@ const factIcon = (fact) => (fact.id === 'marking' && fact.tone === 'ok' ? Circle
 /** A number, or nothing: a missing value shows as a dash, never "undefined" or "NaN". */
 const known = (value) => typeof value === 'number' && Number.isFinite(value);
 
-function QuizCard({ test, onOpen, onResults, onMark, onDuplicate, onArchive, onDelete }) {
+const STEP_ICONS = { mark: PenLine, monitor: MonitorPlay, results: BarChart3, open: ArrowRight };
+
+function QuizCard({ test, onOpen, onStep, onDuplicate, onArchive, onDelete }) {
   const status = statusOf(test);
   const registered = known(test.registrationCount) ? test.registrationCount : 0;
-  const submitted = known(test.submittedCount) ? test.submittedCount : null;
+  const submitted = known(test.submittedCount) ? Math.min(test.submittedCount, registered) : 0;
+  const step = nextStepOf(test);
+  const StepIcon = STEP_ICONS[step.id];
   const meta = [
     known(test.questionCount) ? `${test.questionCount} question${test.questionCount === 1 ? '' : 's'}` : null,
     known(test.runMinutes) ? `${test.runMinutes} min` : null
   ].filter(Boolean);
   return (
-    <article className={`ql-card${test.archivedAt ? ' is-archived' : ''}`}
+    <article className={`ql-card is-${status.id}`}
       onPointerEnter={() => prefetch(wholeClassPath(test.code))} onFocus={() => prefetch(wholeClassPath(test.code))}>
       <div className="ql-card-title">
         <h2><a href={`/?admin=${encodeURIComponent(test.code)}`} onClick={(event) => { event.preventDefault(); onOpen(); }}>{test.title}</a></h2>
@@ -83,19 +87,19 @@ function QuizCard({ test, onOpen, onResults, onMark, onDuplicate, onArchive, onD
         </ul>
       </div>
       <span className={`badge is-${status.tone}`}>{status.label}</span>
-      <p className="ql-progress-text">
-        <strong>{submitted === null ? '—' : submitted}</strong> / {registered} submitted
-      </p>
+      {/* How many handed in, once anyone is in it: before that there is nothing to count. */}
+      {registered > 0 ? (
+        <div className="ql-progress-text has-meter">
+          <span><strong>{submitted}</strong> / {registered} submitted</span>
+          <span className="ql-meter" aria-hidden="true"><span style={{ width: `${Math.round((submitted / registered) * 100)}%` }}/></span>
+        </div>
+      ) : <p className="ql-progress-text is-empty">None registered</p>}
       <div className="ql-actions">
-        {/* Papers waiting for a mark: straight to them; otherwise (marks released anyway too) to the results. */}
-        {papersToMark(test) > 0 ? (
-          <button className="button button-tinted" type="button" onClick={onMark}
-            title={`${papersToMark(test)} paper${papersToMark(test) === 1 ? ' has' : 's have'} short answers to mark`}>
-            <PenLine size={16} aria-hidden="true"/>Mark {papersToMark(test)}
-          </button>
-        ) : (
-          <button className="button button-tinted" type="button" onClick={onResults}><BarChart3 size={16} aria-hidden="true"/>View results</button>
-        )}
+        {/* The one thing to do next: mark, monitor it live, see its results, or open it to set it up and start it. */}
+        <button className="button button-tinted ql-step" type="button" onClick={() => onStep(step.url)}
+          title={step.id === 'mark' ? `${papersToMark(test)} paper${papersToMark(test) === 1 ? ' has' : 's have'} short answers to mark` : undefined}>
+          <StepIcon size={16} aria-hidden="true"/>{step.label}<span className="sr-only"> {test.title}</span>
+        </button>
         <ActionMenu
           label={<MoreVertical size={18} aria-label={`More actions for ${test.title}`}/>}
           trigger="icon"
@@ -359,8 +363,7 @@ export function TestListScreen({ area = 'quizzes', navigation, go, showToast }) 
               key={test.code}
               test={test}
               onOpen={() => go(`/?admin=${encodeURIComponent(test.code)}`)}
-              onResults={() => go(`/?admin=${encodeURIComponent(test.code)}&tab=analysis`)}
-              onMark={() => go(`/?admin=${encodeURIComponent(test.code)}&tab=responses&results=marking:awaiting`)}
+              onStep={go}
               onDuplicate={() => act(() => post(path(test, '/duplicate')), `A copy of “${test.title}” was created.`)}
               onArchive={() => act(() => post(path(test, '/archive'), { archived: !test.archivedAt }), test.archivedAt ? 'Restored from the archive.' : 'Archived. Find it under Filter → Archived.')}
               onDelete={() => setDeleting(test)}

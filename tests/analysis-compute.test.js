@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bandOf, compute, rangeOf, scorePaper } from '../client/src/screens/admin/analysis-compute.js';
+import { bandOf, compute, inBar, questionMatches, rangeOf, scorePaper, studentMatches } from '../client/src/screens/admin/analysis-compute.js';
 
 // Two MCQs (2 marks each) and one short answer (6 marks).
 const questions = [
@@ -273,4 +273,76 @@ test('answer cohort IDs normalize numeric legacy IDs and do not mutate the matri
   assert.equal(JSON.stringify(matrix), before);
   assert.deepEqual([...studentIds], ['2', 2, 'missing']);
   assert.deepEqual([...all], selectedBefore);
+});
+
+test('students unticked leave every figure, but stay in the bands and bars, lit only for those ticked', () => {
+  const matrix = matrixOf([student('Top', 'OOO'), student('Middle', 'WWO'), student('Zero', 'WWW'), student('Pending', 'OOQ')]);
+  const options = { selected: all, bins: 5, byMarks: true };
+  const everyone = compute(matrix, options);
+  const ticked = compute(matrix, { ...options, filters: { excluded: ['Top', 'Pending'] } });
+  // The figures, the rank list and the question averages: the ticked only.
+  assert.deepEqual(ticked.shown.map((row) => row.student.id), ['Middle', 'Zero']);
+  assert.equal(ticked.stats.inGroup, 2);
+  assert.equal(ticked.questions[2].marked, 2, 'Q3 averaged over the two ticked');
+  // Ranks and the class's own figures stay the whole class's.
+  assert.deepEqual(ticked.classFigures, everyone.classFigures);
+  assert.equal(ticked.shown.find((row) => row.student.id === 'Middle').rank, 2);
+  // The bands and the bars still count everyone; lit says how many of each are ticked.
+  assert.deepEqual(ticked.bands.map((band) => band.count), everyone.bands.map((band) => band.count));
+  assert.deepEqual(ticked.histogram.bins.map((bin) => bin.count), everyone.histogram.bins.map((bin) => bin.count));
+  assert.equal(ticked.bands.reduce((sum, band) => sum + band.lit, 0), 2);
+  assert.equal(ticked.bands.find((band) => band.id === 'pending').lit, 0);
+  assert.equal(ticked.histogram.lit.reduce((sum, count) => sum + count, 0), 2);
+  ticked.histogram.bins.forEach((bin, index) => assert.ok(ticked.histogram.lit[index] <= bin.count));
+  // Nothing unticked: every band and bar fully lit.
+  assert.ok(everyone.bands.every((band) => band.lit === band.count));
+  assert.deepEqual(everyone.histogram.lit, everyone.histogram.bins.map((bin) => bin.count));
+  // Ids may come as numbers or strings; a student not in the class changes nothing.
+  assert.equal(compute(matrixOf([student('Top', 'OOO', { id: 7 })]), { selected: all, filters: { excluded: ['7', 'gone'] } }).stats.inGroup, 0);
+});
+
+test('a bar picked is exactly the students it holds: what the Analysis tab ticks for it', () => {
+  const matrix = matrixOf([student('Top', 'OOO'), student('Middle', 'WWO'), student('Zero', 'WWW'), student('Pending', 'OOQ')]);
+  const view = compute(matrix, { selected: all, bins: null, byMarks: true });
+  for (const [index, bin] of view.histogram.bins.entries()) {
+    const ids = view.rows.filter((row) => inBar(row, bin)).map((row) => row.student.id);
+    assert.equal(ids.length, bin.count, `bar ${index} holds as many as it counts`);
+    if (!ids.length) continue;
+    const others = view.rows.map((row) => row.student.id).filter((id) => !ids.includes(id));
+    const picked = compute(matrix, { selected: all, bins: null, byMarks: true, filters: { excluded: others } });
+    assert.deepEqual(picked.shown.map((row) => row.student.id).sort(), [...ids].sort());
+    assert.equal(picked.histogram.lit[index], bin.count, 'that bar fully lit');
+    assert.equal(picked.histogram.lit.reduce((sum, count) => sum + count, 0), bin.count, 'and no other');
+  }
+});
+
+test('finding a student: part of the name in any case, or part of the SAP ID', () => {
+  const asha = { name: 'Asha Rao', sapId: '590012345' };
+  assert.ok(studentMatches(asha, 'asha'));
+  assert.ok(studentMatches(asha, '  RAO '));
+  assert.ok(studentMatches(asha, '5900123'), 'a batch by its SAP ID prefix');
+  assert.ok(studentMatches(asha, ''));
+  assert.ok(!studentMatches(asha, 'aryan'));
+  assert.ok(!studentMatches({ name: 'No SAP', sapId: null }, 'null'));
+});
+
+test('finding a question: its number exactly, words from it, or its type', () => {
+  const list = [
+    { number: 5, type: 'mcq', prompt: 'Which hook runs after render?' },
+    { number: 15, type: 'short', prompt: 'Explain the render phase in a few lines.' },
+    { number: 50, type: 'msq', prompt: 'Pick every pure function.' }
+  ];
+  const find = (query) => list.filter((question) => questionMatches(question, query)).map((question) => question.number);
+  assert.deepEqual(find('5'), [5], '5 is question 5, not 15 or 50');
+  assert.deepEqual(find('q5'), [5]);
+  assert.deepEqual(find('Q 50'), [50]);
+  assert.deepEqual(find('render'), [5, 15]);
+  assert.deepEqual(find('RENDER phase'), [15], 'every word must be there');
+  assert.deepEqual(find('short'), [15]);
+  assert.deepEqual(find('mcq'), [5]);
+  assert.deepEqual(find('render mcq'), [5], 'words and a type together');
+  assert.deepEqual(find('   '), [5, 15, 50]);
+  assert.deepEqual(find('q99'), []);
+  assert.deepEqual(find('nothing like this'), []);
+  assert.ok(questionMatches({ number: 3, type: 'mcq', prompt: null }, '3'), 'a picture question is found by its number');
 });

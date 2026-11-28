@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { countdown, dateTime, durationLabel } from '../../lib/format.js';
 import { useCountdown } from '../../lib/useCountdown.js';
 import { InfoTip } from '../../components/InfoTip.jsx';
@@ -79,10 +79,23 @@ export function TestClosed({ test }) {
   );
 }
 
+/** Whole minutes since `since`, ticking: how long a request has waited. */
+function useMinutesSince(since) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const ms = since ? now - Date.parse(since) : NaN;
+  return Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 60_000)) : null;
+}
+
 export function RegistrationPending({ test, registration, reload }) {
   // EventSource delivers approval immediately. This is only the fallback for
-  // a network/proxy that cannot keep an EventSource connection open.
+  // a network/proxy that cannot keep an EventSource connection open. Each
+  // check also tells the server this student is still here, waiting.
   usePolling(reload, 25_000, 35_000);
+  const minutes = useMinutesSince(registration.requestedAt);
   return (
     <section className="join-card card">
       <TestHeader test={test}/>
@@ -94,7 +107,12 @@ export function RegistrationPending({ test, registration, reload }) {
           {registration.expiresAt && ` If it is not approved by ${dateTime(registration.expiresAt)}, the request is withdrawn and you can send it again.`}
         </InfoTip>
       </div>
-      <p>Your teacher has to let you in. This page moves on by itself.</p>
+      {/* Said plainly: a student sitting here can take this page for the test itself. */}
+      <p className="notice pending-not-started">
+        <strong>You have not started the test yet.</strong> Your teacher has to let you in first.
+        {test.isStarted && ' The test is already running for others, so if nothing happens soon, raise your hand.'}
+      </p>
+      {minutes !== null && minutes > 0 && <p className="help">Waiting for {minutes} min. This page moves on by itself.</p>}
       <button className="button button-secondary button-wide" onClick={reload}>Check now</button>
     </section>
   );

@@ -34,7 +34,14 @@ export function routeData(href, role, origin = window.location.origin) {
   // read would be refused - a results link from an email, say - so none is started.
   if (!role) return [];
   const query = url.searchParams;
-  if (query.get('test') || query.get('attend')) return [];
+  if (query.get('test') || query.get('attend') || query.get('join')) return [];
+  // Classrooms: the teacher's own, or the student's.
+  const classroom = !query.get('admin') && query.get('classroom')?.toUpperCase();
+  if (classroom) {
+    const code = encodeURIComponent(classroom);
+    return [role === 'admin' ? `/api/admin/classrooms/${code}` : `/api/classrooms/${code}`, `/api/classrooms/${code}/materials`];
+  }
+  if (query.get('page') === 'classrooms') return [role === 'admin' ? '/api/admin/classrooms' : '/api/classrooms'];
   const admin = query.get('admin');
   const page = query.get('page');
   const result = query.get('result');
@@ -64,6 +71,9 @@ export function routeScreens(href, role, origin = window.location.origin) {
   if (query.get('attend')) return [screens.attendance];
   if (query.get('page') === 'results') return [screens.myResults];
   if (query.get('page') === 'window-check') return [screens.windowCheck];
+  if (query.get('page') === 'classrooms') return [screens.classrooms];
+  if (query.get('classroom') && !query.get('admin')) return [screens.classroom];
+  if (query.get('join')) return [screens.classroomJoin];
   if (query.get('result')) return [screens.resultDetail];
   const admin = query.get('admin');
   if (!admin) return role === 'admin' ? [screens.admin, screens.facultyHome] : [screens.home];

@@ -120,12 +120,43 @@ function phaseDot(test) {
   return { tone: 'idle', label: test.startMode === 'scheduled' ? 'Scheduled' : 'Not started' };
 }
 
+const studentCount = (count) => `${count} student${count === 1 ? '' : 's'}`;
+const isAre = (count) => (count === 1 ? 'is' : 'are');
+
+/**
+ * Who would be left out by Close, said before it is done: requests nobody
+ * answered, and students let in who never began - once it closes, neither can
+ * sit the paper.
+ */
+function leftOutLines(counts) {
+  const pending = counts.pending || 0;
+  const notBegun = counts.notBegun || 0;
+  return [
+    pending && `${studentCount(pending)} ${isAre(pending)} still waiting for your approval.`,
+    notBegun && `${studentCount(notBegun)} you let in never began.`,
+    (pending || notBegun) && 'Once the test closes, they cannot sit it.'
+  ].filter(Boolean).join(' ');
+}
+
 /** What Close will do, said before it is done: on each student's own time, who still has time left. */
 function closeQuestion(test, counts) {
   const writing = counts.writing || 0;
-  if (test.endMode !== 'each' || !writing) return 'Close the test? Every paper still open is submitted now.';
-  const until = counts.lastOwnEndAt ? ` - the last of them has until ${clockTime(counts.lastOwnEndAt)}` : '';
-  return `Close the test? ${writing} student${writing === 1 ? ' is' : 's are'} still writing on their own time${until}. Every paper still open is submitted now.`;
+  const leftOut = leftOutLines(counts);
+  const open = test.endMode !== 'each' || !writing
+    ? 'Every paper still open is submitted now.'
+    : `${studentCount(writing)} ${isAre(writing)} still writing on their own time${counts.lastOwnEndAt ? ` - the last of them has until ${clockTime(counts.lastOwnEndAt)}` : ''}. Every paper still open is submitted now.`;
+  return [leftOut ? 'Close the test anyway?' : 'Close the test?', open, leftOut].filter(Boolean).join('\n\n');
+}
+
+/** Start with requests still unanswered: they would sit waiting while the class writes. */
+function startQuestion(test, counts) {
+  const pending = counts.pending || 0;
+  const early = test.startMode === 'scheduled' ? 'Start the test now, before its scheduled time?' : '';
+  if (!pending) return early || undefined;
+  return [
+    early || 'Start the test anyway?',
+    `${studentCount(pending)} ${isAre(pending)} still waiting for your approval. They cannot begin until you let them in: approve them first (More → Approve all), or turn on Auto-approve.`
+  ].join('\n\n');
 }
 
 /** A Close pressed by mistake can be undone - if there was still time left when it was pressed. */
@@ -156,7 +187,25 @@ function ScheduleBanner({ test, serverTime, isBusy, act, actions, owed = 0, writ
   const target = !test.isStarted ? (test.startMode === 'scheduled' ? test.opensAt : null) : test.isClosed || ownTime ? null : test.endsAt;
   const { secondsLeft, known } = useCountdown(target, serverTime);
   const ticking = known && secondsLeft > 0;
+  // Each student's own time: when the last paper still being written runs out.
+  const lastOwn = useCountdown(ownTime && writing && !test.isClosed ? lastOwnEndAt : null, serverTime);
   const extend = (minutes) => act('end-time', null, { addMinutes: minutes });
+  // The quick +minutes only where they are wanted in a hurry: the last 5
+  // minutes, or time already up. Before that, More → Extend time does it.
+  const chips = (title) => (
+    <div className="quick-picks banner-extend" title={title}>
+      {[5, 10, 15].map((minutes) => (
+        <button key={minutes} type="button" disabled={isBusy} onClick={() => extend(minutes)}>+{minutes} min</button>
+      ))}
+    </div>
+  );
+  // Let in without the teacher: said beside the status, as the switch itself is in More.
+  const autoApproving = !test.isClosed && (test.autoApproveStudents || (test.allowGuests && test.autoApproveGuests));
+  const autoApproveBadge = autoApproving && (
+    <span className="pill banner-badge" title="Students are let in the moment they ask. Change it in More.">
+      Auto-approve on{test.autoApproveStudents && test.allowGuests && !test.autoApproveGuests ? ' (students)' : !test.autoApproveStudents ? ' (guests)' : ''}
+    </span>
+  );
 
   let tone; let title; let detail; let extra = null;
   if (test.isClosed) {
@@ -179,15 +228,7 @@ function ScheduleBanner({ test, serverTime, isBusy, act, actions, owed = 0, writ
     detail = writing
       ? `${writing} writing now${lastOwnEndAt ? ` - the last one's time ends at ${clockTime(lastOwnEndAt)}` : ''}. Open until you close it: anyone approved can still begin.`
       : 'Nobody is writing right now. Open until you close it: anyone approved can still begin.';
-    if (writing) {
-      extra = (
-        <div className="quick-picks banner-extend" title="More time for everyone still writing">
-          {[5, 10, 15].map((minutes) => (
-            <button key={minutes} type="button" disabled={isBusy} onClick={() => extend(minutes)}>+{minutes} min</button>
-          ))}
-        </div>
-      );
-    }
+    if (writing && lastOwn.known && lastOwn.secondsLeft <= 300) extra = chips('More time for everyone still writing');
   } else {
     tone = `is-live${ticking && secondsLeft <= 300 ? ' is-ending' : ''}`;
     title = test.untimed ? 'Live · no end time'
@@ -198,27 +239,47 @@ function ScheduleBanner({ test, serverTime, isBusy, act, actions, owed = 0, writ
       : owed && !ticking
         ? 'Close test hands their papers in now.'
         : `At ${shortDateTime(test.endsAt)}, every paper still open is submitted automatically.`;
-    if (!test.untimed) {
-      extra = (
-        <div className="quick-picks banner-extend">
-          {[5, 10, 15].map((minutes) => (
-            <button key={minutes} type="button" disabled={isBusy} onClick={() => extend(minutes)}>+{minutes} min</button>
-          ))}
-        </div>
-      );
-    }
+    if (!test.untimed && (!ticking || secondsLeft <= 300)) extra = chips('More time for everyone');
   }
 
   // Where the test stands on the left, what you can do about it on the right.
   return (
     <div className={`schedule-banner ${tone}`}>
       <div className="banner-text">
-        <strong>{title}</strong>
+        <strong>{title}{autoApproveBadge}</strong>
         <span>{detail}</span>
         {extra}
       </div>
       {actions && <div className="ov-actions" aria-busy={isBusy}>{actions}</div>}
     </div>
+  );
+}
+
+/**
+ * Beside the test's code: an (i) with a few facts and the date - when it was
+ * held, when it starts, or that it has not started. Shown on every tab but
+ * Analysis (AnalysisSection HeaderLine is its own), so the header never
+ * changes size between tabs.
+ */
+function TestWhen({ test, submitted, registered }) {
+  const ranSeconds = test.startedAt && test.closedAt ? (Date.parse(test.closedAt) - Date.parse(test.startedAt)) / 1000 : null;
+  const scheduled = !test.startedAt && test.startMode === 'scheduled' && test.opensAt;
+  const date = test.startedAt ? shortDateTime(test.startedAt) : scheduled ? `Starts ${shortDateTime(test.opensAt)}` : 'Not started';
+  const facts = [
+    test.startedAt ? `Held ${shortDateTime(test.startedAt)}` : scheduled ? `Starts ${shortDateTime(test.opensAt)}` : 'Starts when you press Start',
+    ranSeconds >= 60 && `ran ${durationLabel(ranSeconds)}`,
+    `${registered} registered`,
+    test.startedAt && `${submitted} paper${submitted === 1 ? '' : 's'} submitted`
+  ].filter(Boolean);
+  return (
+    <span className="dash-meta">
+      <span className="dash-meta-box">
+        <InfoTip label="About this test">
+          <span className="info-tip-list">{facts.map((item) => <span key={item}>{item}</span>)}</span>
+        </InfoTip>
+        <span className="dash-meta-date">{date}</span>
+      </span>
+    </span>
   );
 }
 
@@ -233,10 +294,13 @@ function Tabs({ tab, onSelect, counts, area }) {
   // Results opens on Analysis, left of the list of papers; a quiz on its Overview.
   const shown = (area === 'results' ? ['analysis', 'responses'] : ['test', 'students']).map((id) => tabs.find((entry) => entry.id === id));
   // These are mutually exclusive dashboard views, so use native radio inputs
-  // instead of button-like tabs. The visual radio makes the current view clear
-  // without hiding the student/response totals.
+  // instead of button-like tabs (kept for the keyboard and screen readers).
+  // One pill slides under the chosen tab (switcher.css), placed by its
+  // position, and makes the current view clear without hiding the totals.
+  const at = Math.max(0, shown.findIndex((entry) => entry.id === tab));
   return (
-    <div className="dashboard-tabs" role="radiogroup" aria-label="Dashboard sections">
+    <div className="dashboard-tabs" role="radiogroup" aria-label="Dashboard sections" style={{ '--tab-index': at }}>
+      <span className="tab-thumb" aria-hidden="true"/>
       {shown.map((entry) => {
         const selected = tab === entry.id;
         return (
@@ -248,8 +312,7 @@ function Tabs({ tab, onSelect, counts, area }) {
             checked={selected}
             onChange={() => onSelect(entry.id)}
           />
-          <span className="tab-radio" aria-hidden="true"/>
-          {/* On a very narrow screen the icon stands in for the word. */}
+          {/* The sliding pill marks the choice; on a very narrow screen the icon stands in for the word. */}
           <entry.icon className="tab-icon" size={17} aria-hidden="true"/>
           <span className="tab-label">{entry.label}</span>
           {entry.count !== undefined && (
@@ -334,9 +397,12 @@ function StatTiles({ test, counts, overview, marks, frozen, onOpenList, onOpenMa
         <StatTile value={counts.writing} label="Writing now" onOpen={list('students', ['paper:in_progress'])}/>
         <StatTile value={counts.submitted} label="Submitted" onOpen={list('responses')}/>
         <StatTile value={shownCount(people?.notBegun)} label="Not begun yet" onOpen={list('students', ['paper:not_started'])}/>
-        <StatTile value={shownCount(held)} label={test.locksOnExit ? 'Locked' : 'Paused'} attention={held > 0}
-          onOpen={list('students', [test.locksOnExit ? 'paper:locked' : 'paper:paused'])}/>
-        <StatTile value={counts.pending} label="Requests waiting" attention={counts.pending > 0} onOpen={list('students', ['pending'])}/>
+        {/* Only while they need you: a row of zeros hides the one number that matters. */}
+        {held > 0 && (
+          <StatTile value={held} label={test.locksOnExit ? 'Locked' : 'Paused'} attention
+            onOpen={list('students', [test.locksOnExit ? 'paper:locked' : 'paper:paused'])}/>
+        )}
+        {counts.pending > 0 && <StatTile value={counts.pending} label="Requests waiting" attention onOpen={list('students', ['pending'])}/>}
       </div>
     );
   }
@@ -392,21 +458,35 @@ function TestSection({ test, serverTime, counts, isBusy, act, showToast, onOpenS
   const unreleased = test.resultReleaseMode === 'admin' && !test.resultsReleasedAt;
   // Only the one action that matters right now stays a button; the rest live in
   // the menu, so this toolbar never grows past three controls.
+  // On or off from More: turning one on lets in everyone of that kind waiting (setAdmission).
+  const admissionItem = (name, who) => {
+    const on = Boolean(test[name]);
+    return {
+      label: on ? `Stop auto-approving ${who}` : `Auto-approve ${who}`,
+      icon: on ? UserX : UserCheck,
+      tone: on ? 'warn' : 'ok',
+      onSelect: () => act('admission', on ? null : `Let ${who} in the moment they ask, without waiting for you? Any ${who} waiting now are let in too.`, { [name]: !on }, (next) => {
+        const letIn = next?.affectedCount ? ` ${studentCount(next.affectedCount)} waiting ${next.affectedCount === 1 ? 'was' : 'were'} let in.` : '';
+        return `Auto-approve for ${who} ${on ? 'off' : 'on'}.${letIn}`;
+      })
+    };
+  };
   const primary = !test.isStarted && !test.isClosed
     ? {
       label: test.startMode === 'scheduled' ? 'Start early' : 'Start test',
       icon: Play,
       tone: 'success',
-      onSelect: () => act('start', test.startMode === 'scheduled' ? 'Start the test now, before its scheduled time?' : undefined)
+      onSelect: () => act('start', startQuestion(test, counts))
     }
     : test.isStarted && !test.isClosed
       ? { label: 'Close test', icon: CircleStop, tone: 'danger', onSelect: () => act('close', closeQuestion(test, counts)) }
       : test.isClosed && (unreleased || heldForMarking)
         ? { label: 'Release marks', icon: Send, tone: 'primary', onSelect: heldForMarking ? onOpenRelease : () => act('results/release') }
-        // Marks out: what is left is telling the students - each their own, by email.
-        : test.isClosed && counts.submitted > 0
-          ? { label: 'Email results', icon: Mail, tone: 'primary', onSelect: onOpenEmail }
-          : null;
+        : null;
+  // Marks out: what is left is telling the students - each their own, by email (in More).
+  const canEmail = test.isClosed && counts.submitted > 0 && !unreleased && !heldForMarking;
+  // Editing is rare once the test has begun: only before the start is it a button.
+  const editButton = !test.isStarted && !test.isClosed;
 
   return (
     <div ref={fitRef} className={`ov is-fit${waiting ? ' is-waiting' : ''}`}>
@@ -416,23 +496,31 @@ function TestSection({ test, serverTime, counts, isBusy, act, showToast, onOpenS
             writing={counts.writing} lastOwnEndAt={counts.lastOwnEndAt}
             detail={test.isClosed ? finishedLine(test, counts, overview?.people) : null}
             actions={<>
-              {/* The one action that matters now is the solid button; Edit is outlined, More is ⋮. */}
+              {/* The one action that matters now is the solid button; the rest is in More (⋮). */}
               {primary && (
                 <button className={`button button-${primary.tone} ov-primary`} disabled={isBusy} onClick={primary.onSelect} title={primary.label}>
                   <primary.icon size={16} aria-hidden="true"/><span className="toolbar-text">{primary.label}</span>
                 </button>
               )}
-              {/* Frozen results: the paper cannot be edited until they are unfrozen. */}
-              <button className="button button-view ov-edit" disabled={isBusy || frozen} onClick={onEdit} aria-label="Edit"
-                title={frozen ? 'The results are frozen: unfreeze them (More) to edit the test' : 'Edit the test'}>
-                <Pencil size={16} aria-hidden="true"/><span className="toolbar-text">Edit</span>
-              </button>
+              {/* Before the start, setting the test up is the work: Edit is a button.
+                  Once it has begun, editing is rare and waits in More. */}
+              {editButton && (
+                <button className="button button-view ov-edit" disabled={isBusy} onClick={onEdit} aria-label="Edit" title="Edit the test">
+                  <Pencil size={16} aria-hidden="true"/><span className="toolbar-text">Edit</span>
+                </button>
+              )}
               <ActionMenu
                 label={<MoreVertical size={18} aria-label="More actions"/>}
                 trigger="icon"
                 align="right"
                 disabled={isBusy}
                 items={[
+                  canEmail && { label: 'Email results', icon: Mail, tone: 'info', onSelect: onOpenEmail },
+                  // Frozen results: the paper cannot be edited until they are unfrozen (Unfreeze results, below).
+                  !editButton && !frozen && { label: 'Edit test', icon: Pencil, tone: 'info', onSelect: onEdit },
+                  // Letting students in without you (domain/admission.js); the banner says when it is on.
+                  !test.isClosed && admissionItem('autoApproveStudents', 'students'),
+                  !test.isClosed && (test.allowGuests || test.autoApproveGuests) && admissionItem('autoApproveGuests', 'guests'),
                   // Once the test is over the QR card goes; the link stays here.
                   test.isClosed && { label: 'Test link & QR', icon: QrCode, onSelect: onOpenQr },
                   // Green keeps or approves, blue adjusts, amber starts over, red wipes.
@@ -868,31 +956,25 @@ function ResultsSection({ test, rows, pool, counts, query, setQuery, filters, se
           onClick={() => onReview(null)}>
           <ClipboardCheck size={16} aria-hidden="true"/><span className="toolbar-text">Review</span>
         </button>
+        {/* Everything else is used once or twice per test, at the end: one ⋮, in the order it is used.
+            Frozen is said by the note under the bar; the menu offers Unfreeze. */}
         <ActionMenu
-          label="Excel"
-          icon={FileSpreadsheet}
+          label={<MoreVertical size={18} aria-label="Result actions"/>}
+          trigger="icon"
           align="right"
           disabled={isBusy}
           items={[
+            test.isClosed && ((test.resultReleaseMode === 'admin' && !test.resultsReleasedAt) || (counts.awaitingMarking > 0 && !test.releaseUnmarked)) && { label: 'Release marks', icon: Send, tone: 'ok', onSelect: onRelease },
+            test.releaseUnmarked && { label: 'Hold unmarked results', icon: EyeOff, tone: 'info', onSelect: onHold },
+            test.isClosed && counts.submitted > 0 && { label: 'Email results', icon: Mail, tone: 'info', onSelect: onEmail },
             { label: 'Export Excel', icon: FileSpreadsheet, onSelect: () => downloadSpreadsheet(test.code).catch((error) => showToast(error.message)) },
             // Marks typed into the export's Marks sheet, sent back.
-            !frozen && { label: 'Upload marks', icon: FileUp, onSelect: onUploadMarks }
+            !frozen && { label: 'Upload marks', icon: FileUp, onSelect: onUploadMarks },
+            // Final marks: frozen once the test is closed, unfrozen to change them again.
+            frozen ? { label: 'Unfreeze results', icon: LockOpen, tone: 'warn', onSelect: () => onFreeze(false) }
+              : test.isClosed && { label: 'Freeze results', icon: Lock, tone: 'info', onSelect: () => onFreeze(true) }
           ]}
         />
-        <ActionMenu label="Result actions" icon={MoreVertical} disabled={isBusy} items={[
-          test.isClosed && counts.submitted > 0 && { label: 'Email results', icon: Mail, onSelect: onEmail },
-          test.isClosed && ((test.resultReleaseMode === 'admin' && !test.resultsReleasedAt) || (counts.awaitingMarking > 0 && !test.releaseUnmarked)) && { label: 'Release marks', icon: Send, onSelect: onRelease },
-          test.releaseUnmarked && { label: 'Hold unmarked results', icon: EyeOff, onSelect: onHold }
-        ]}/>
-        {/* Final marks: frozen once the test is closed, unfrozen to change them again. */}
-        <button className={`button button-secondary freeze-toggle${frozen ? ' is-frozen' : ''}`} type="button"
-          disabled={isBusy || (!frozen && !test.isClosed)} onClick={() => onFreeze(!frozen)}
-          aria-label={frozen ? 'Unfreeze results' : 'Freeze results'}
-          title={frozen ? 'The marks are final. Unfreeze them to change marks again'
-            : test.isClosed ? 'Make the marks final: nothing can change them until you unfreeze' : 'Close the test before freezing its results'}>
-          {frozen ? <LockOpen size={16} aria-hidden="true"/> : <Lock size={16} aria-hidden="true"/>}
-          <span className="toolbar-text">{frozen ? 'Unfreeze' : 'Freeze'}</span>
-        </button>
         </>}
       </TableToolbar>
       {answerFiltered && <p className="results-frozen-note">Open a student's paper below. Clear the answer analysis choices for class-wide actions.</p>}
@@ -946,8 +1028,8 @@ function withActionResult(current, response) {
  * Anything that touches a paper (pause, hand in, restart…) waits for the server.
  */
 const QUICK_ACTIONS = [
-  [/^registrations\/([^/]+)\/approve$/, ([, id]) => ({ ids: [id], patch: { status: 'approved' } })],
-  [/^registrations\/([^/]+)\/reject$/, ([, id]) => ({ ids: [id], patch: { status: 'rejected' } })],
+  [/^registrations\/([^/]+)\/approve$/, ([, id]) => ({ ids: [id], patch: { status: 'approved', decidedAt: new Date().toISOString(), autoApproved: false } })],
+  [/^registrations\/([^/]+)\/reject$/, ([, id]) => ({ ids: [id], patch: { status: 'rejected', decidedAt: new Date().toISOString(), autoApproved: false } })],
   [/^registrations\/bulk\/approve$/, (_match, body, rows) => ({
     ids: body?.registrationIds || rows.filter((row) => row.status === 'pending').map((row) => row.id), patch: { status: 'approved' }
   })],
@@ -1248,7 +1330,7 @@ export function DashboardScreen({ code, area = 'quizzes', answerFilter = '', nav
       // This one quiet reconciliation also covers totals or rows outside the
       // visible page, after the immediate response has already painted.
       scheduleReconcile();
-      showToast(done || (typeof next?.affectedCount === 'number'
+      showToast((typeof done === 'function' ? done(next) : done) || (typeof next?.affectedCount === 'number'
         ? `${next.affectedCount} student${next.affectedCount === 1 ? '' : 's'} updated.`
         : 'Dashboard updated.'), done ? 'success' : undefined);
     } catch (error) { showToast(error.message); }
@@ -1283,7 +1365,9 @@ export function DashboardScreen({ code, area = 'quizzes', answerFilter = '', nav
     writing: all.filter((row) => row.attemptStatus === 'in_progress').length,
     lastOwnEndAt: null,
     // Papers the teacher's Close handed in: what Resume would reopen.
-    handedInByClose: all.filter((row) => row.attemptStatus === 'submitted' && row.submittedBy === 'admin').length
+    handedInByClose: all.filter((row) => row.attemptStatus === 'submitted' && row.submittedBy === 'admin').length,
+    notBegun: all.filter((row) => row.status === 'approved' && !row.attemptStatus).length,
+    oldestPendingAt: all.filter((row) => row.status === 'pending' && row.requestedAt).map((row) => row.requestedAt).sort()[0] ?? null
   }), [all]);
   const counts = dashboard?.counts || localCounts;
   const classCounts = dashboard?.classCounts || counts;
@@ -1334,22 +1418,32 @@ export function DashboardScreen({ code, area = 'quizzes', answerFilter = '', nav
     <>
       <header className="dashboard-head" ref={headRef}>
         <div className="dashboard-heading">
-          <button className="dashboard-back" type="button" onClick={() => go(`/?admin=${area}`)}
-            aria-label={`Back to ${area === 'results' ? 'Results' : 'Quizzes'}`} title={`Back to ${area === 'results' ? 'Results' : 'Quizzes'}`}>
-            <ArrowLeft size={18} aria-hidden="true"/>
-          </button>
+          {/* One small line over the title: the way back ("← Quizzes"), then the test's facts - frozen, its
+              code, the (i) and the date - so the title is the only line under it. */}
+          <div className="dashboard-topline">
+            <button className="dashboard-back" type="button" onClick={() => go(`/?admin=${area}`)}
+              aria-label={`Back to ${area === 'results' ? 'Results' : 'Quizzes'}`} title={`Back to ${area === 'results' ? 'Results' : 'Quizzes'}`}>
+              <ArrowLeft size={14} aria-hidden="true"/>{area === 'results' ? 'Results' : 'Quizzes'}
+            </button>
+            <span className="dashboard-topline-sep" aria-hidden="true"/>
+            {test.resultsFrozenAt && (
+              // Just the lock, before the code; the words are its tooltip and what a screen reader says.
+              <span className="pill frozen-pill" role="img" aria-label="Results frozen"
+                title="Results frozen: marks are final until you unfreeze them (More → Unfreeze results)">
+                <Lock size={13} aria-hidden="true"/>
+              </span>
+            )}
+            <span className="dash-code" title="Test code">{test.code}</span>
+            {tab === 'analysis' && <span className="dash-meta" ref={setHeaderLine}/>}
+            {/* Every tab but Analysis (whose own HeaderLine fills this slot) says when the test was held,
+                or when it starts: the same line on every tab, so the header keeps one size throughout. */}
+            {tab !== 'analysis' && <TestWhen test={test} submitted={classCounts.submitted} registered={classCounts.total}/>}
+          </div>
           <div className="dashboard-head-copy">
             <h1>
               <span className={`status-dot is-${phaseDot(test).tone}`} title={phaseDot(test).label} aria-label={phaseDot(test).label} role="img"/>
               {test.title}
             </h1>
-            <span className="dash-code" title="Test code">{test.code}</span>
-            {test.resultsFrozenAt && (
-              <span className="pill frozen-pill" title="Marks are final until you unfreeze them (More → Unfreeze results)">
-                <Lock size={12} aria-hidden="true"/>Results frozen
-              </span>
-            )}
-            {tab === 'analysis' && <span className="dash-meta" ref={setHeaderLine}/>}
           </div>
         </div>
         {/* Released anyway, or frozen: the Results tab no longer flags papers to mark. */}

@@ -1,4 +1,4 @@
-import { registrations, tests } from '../db/index.js';
+import { classrooms, registrations, tests } from '../db/index.js';
 import { config } from '../config.js';
 import { runAsLeader } from '../coordination/index.js';
 import { END_GRACE_MS, isTimeOver } from '../domain/attempt-rules.js';
@@ -15,25 +15,52 @@ const TICK_MS = 5_000;
  * (an hour by default) are taken away, so no test keeps a list of old pending
  * requests. The student simply asks again. A request only ever waits here -
  * no paper is begun until it is approved - so nothing else goes with it.
+ * A student still on the waiting page is not an old request: theirs is kept
+ * until they have been gone that long too (domain/admission.js notes when
+ * they were last seen), so neither they nor the record of their wait vanish.
  */
 export async function expireStaleRequests(atMs = Date.now()) {
   const minutes = Number(config.pendingRequestMinutes);
   if (!Number.isFinite(minutes) || minutes <= 0) return 0;
+  const cutoff = new Date(atMs - minutes * 60_000);
   const { deletedCount } = await registrations().deleteMany({
-    status: 'pending', attempt: null, requestedAt: { $lte: new Date(atMs - minutes * 60_000) }
+    status: 'pending', attempt: null, requestedAt: { $lte: cutoff },
+    $or: [{ waitingLastAt: { $exists: false } }, { waitingLastAt: null }, { waitingLastAt: { $lte: cutoff } }]
   });
   return deletedCount;
 }
 
 /**
+ * Classrooms whose expiry has come are archived - nobody new joins, students
+ * still read the materials - and marked expired, so their teacher is asked
+ * whether to delete them or keep them. Nothing is deleted here: only the
+ * teacher deletes a class. One the teacher had archived already keeps that
+ * date, which is how keeping it later knows to leave it archived.
+ */
+export async function expireClassrooms(atMs = Date.now()) {
+  const at = new Date(atMs);
+  const due = await classrooms().find(
+    { expiresAt: { $type: 'date', $lte: at }, expiredAt: null },
+    { projection: { _id: 0, code: 1, archivedAt: 1 } }
+  ).toArray();
+  for (const classroom of due) {
+    await classrooms().updateOne({ code: classroom.code, expiredAt: null },
+      { $set: { expiredAt: at, archivedAt: classroom.archivedAt || at, updatedAt: at } });
+  }
+  return due.length;
+}
+
+/**
  * One pass of the clock: start every scheduled test whose time has come, and
  * end every test whose end time (plus the grace for answers still arriving)
- * has passed - which submits every paper on it - and let go of requests
- * nobody approved in time. Everything it needs is in the database, so a
- * restart simply picks up where the last pass left off.
+ * has passed - which submits every paper on it - let go of requests nobody
+ * approved in time, and archive classrooms whose expiry has come. Everything
+ * it needs is in the database, so a restart simply picks up where the last
+ * pass left off.
  */
 export async function runScheduleOnce(atMs = Date.now()) {
   const expired = await expireStaleRequests(atMs);
+  const classesExpired = await expireClassrooms(atMs);
   const at = new Date(atMs);
   const due = await tests().find(
     { startMode: 'scheduled', isStarted: { $ne: true }, isClosed: { $ne: true }, opensAt: { $lte: at } },
@@ -66,7 +93,7 @@ export async function runScheduleOnce(atMs = Date.now()) {
 
   // Results emails still waiting - after a restart, say: sent on in the background.
   if (await registrations().countDocuments({ 'resultMail.status': 'queued' }, { limit: 1 })) kickResultMails();
-  return { started: due.length, ended: ending.length, expired, handedIn };
+  return { started: due.length, ended: ending.length, expired, handedIn, classesExpired };
 }
 
 /**

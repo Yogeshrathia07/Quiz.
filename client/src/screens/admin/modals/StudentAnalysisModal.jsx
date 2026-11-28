@@ -6,7 +6,7 @@ import { PersonLink } from '../../../components/PersonLink.jsx';
 import { InfoTip } from '../../../components/InfoTip.jsx';
 import { RichText } from '../../../components/RichText.jsx';
 import { QuestionImage } from '../../../components/QuestionImage.jsx';
-import { Flag, LogOut, PenLine, Search, ShieldAlert, WifiOff } from 'lucide-react';
+import { ExternalLink, Flag, LogOut, MapPin, MapPinOff, PenLine, Search, ShieldAlert, WifiOff } from 'lucide-react';
 import { FilterMenu } from '../../../components/FilterMenu.jsx';
 import { applyFilters } from '../../../lib/filters.js';
 
@@ -73,8 +73,10 @@ const duration = (ms) => {
 const clock = (value) => new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(value));
 const KIND_LABEL = {
   join: 'Joined', start: 'Start', answer: 'Answer', exit: 'Left', return: 'Back', flag: 'Blocked', lock: 'Lock', restart: 'Restart', submit: 'Submit',
-  offline: 'Offline', late: 'Late', other: ''
+  offline: 'Offline', late: 'Late', location: 'Place', other: ''
 };
+/** A position on a map, in a new tab. */
+const mapHref = ({ latitude, longitude }) => `https://www.google.com/maps?q=${latitude},${longitude}`;
 
 /**
  * What the log can be narrowed to - the portal's own Filter button, a tick
@@ -89,7 +91,10 @@ const LOG_GROUPS = [{
     { id: 'exits', label: 'Left and came back', test: (entry) => entry.kind === 'exit' || entry.kind === 'return' },
     { id: 'blocked', label: 'Blocked actions and locks', test: (entry) => entry.kind === 'flag' || entry.kind === 'lock' },
     { id: 'offline', label: 'Offline and late answers', test: (entry) => entry.kind === 'offline' || entry.kind === 'late' },
-    { id: 'steps', label: 'Joined, started, submitted', test: (entry) => !['answer', 'late', 'exit', 'return', 'flag', 'lock', 'offline'].includes(entry.kind) }
+    { id: 'location', label: 'Location checks', test: (entry) => entry.kind === 'location' },
+    // Refused at Begin, away from the venue, no reading, or a reading that looks faked (domain/location-log.js).
+    { id: 'location-alerts', label: 'Location alerts', test: (entry) => entry.kind === 'location' && Boolean(entry.alert) },
+    { id: 'steps', label: 'Joined, started, submitted', test: (entry) => !['answer', 'late', 'exit', 'return', 'flag', 'lock', 'offline', 'location'].includes(entry.kind) }
   ]
 }];
 const LOG_ICONS = {
@@ -97,13 +102,16 @@ const LOG_ICONS = {
   exits: { icon: LogOut, tone: 'bad' },
   blocked: { icon: ShieldAlert, tone: 'bad' },
   offline: { icon: WifiOff, tone: 'warn' },
+  location: { icon: MapPin, tone: 'info' },
+  'location-alerts': { icon: MapPinOff, tone: 'bad' },
   steps: { icon: Flag, tone: 'muted' }
 };
 const searchText = (entry) => `${entry.label} ${entry.detail || ''} ${KIND_LABEL[entry.kind] || ''}`.toLowerCase();
 
 /**
  * The student's whole test in order: joining, every answer and change, every
- * exit and return, submitting - with a search and a Filter button above it.
+ * exit and return, every location check (each try at Begin, refused ones too,
+ * with a map), submitting - with a search and a Filter button above it.
  * `bare` leaves out its own fold-away heading, where the page around it
  * already says what it is (the student's window); `extra` sits at the end of
  * the search line (the download).
@@ -124,7 +132,7 @@ export function ActivityLog({ entries, bare = false, extra = null }) {
       <div className="activity-tools">
         <label className="activity-search">
           <Search size={15} aria-hidden="true"/>
-          <input className="text-input" type="search" placeholder="Search the log" aria-label="Search the log" value={query} onChange={(event) => setQuery(event.target.value)}/>
+          <input className="text-input" type="search" name="log-search" placeholder="Search the log" aria-label="Search the log" value={query} onChange={(event) => setQuery(event.target.value)}/>
         </label>
         <FilterMenu groups={LOG_GROUPS} rows={entries} selected={filters} onChange={setFilters} icons={LOG_ICONS} title="Filter the log" allLabel="Everything"/>
         <span className="activity-count">{narrowed ? `${shown.length} of ${entries.length}` : `${entries.length} events`}</span>
@@ -138,7 +146,7 @@ export function ActivityLog({ entries, bare = false, extra = null }) {
       ) : (
         <ol>
           {shown.map((entry, index) => (
-            <li key={`${entry.at}-${index}`} className={`is-${entry.kind}`}>
+            <li key={`${entry.at}-${index}`} className={`is-${entry.kind}${entry.alert ? ' is-alert' : ''}`}>
               <time title={dateTime(entry.at)}>{clock(entry.at)}</time>
               <span className="activity-kind">{KIND_LABEL[entry.kind] ?? ''}</span>
               <span className="activity-text">
@@ -147,6 +155,14 @@ export function ActivityLog({ entries, bare = false, extra = null }) {
                 {entry.kind !== 'offline' && entry.durationMs !== null && entry.durationMs !== undefined ? ` · ${seconds(entry.durationMs)} away` : ''}
                 {entry.late ? ` · received ${clock(entry.late.arrivedAt)}` : ''}
                 {entry.detail ? <small>{entry.detail}</small> : null}
+                {entry.map ? (
+                  <a className="activity-map" href={mapHref(entry.map)} target="_blank" rel="noopener noreferrer">
+                    <MapPin size={13} aria-hidden="true"/>
+                    {entry.map.latitude.toFixed(6)}, {entry.map.longitude.toFixed(6)}
+                    <ExternalLink size={12} aria-hidden="true"/>
+                    <span className="sr-only"> (open on a map, new tab)</span>
+                  </a>
+                ) : null}
               </span>
             </li>
           ))}
@@ -187,7 +203,7 @@ const LEAVE_WORDS = {
  * Only what a browser can really see - no guesses (see RETIRED_FLAGS in
  * src/domain/integrity.js).
  */
-function IntegrityReport({ integrity, location }) {
+function IntegrityReport({ integrity, location, activity = [] }) {
   if (!integrity) return null;
   const { leaves = {}, limits, flags = {}, offline } = integrity;
   const reasons = Object.entries(LEAVE_WORDS).filter(([key]) => leaves[key] > 0);
@@ -216,7 +232,7 @@ function IntegrityReport({ integrity, location }) {
       {location && (location.outsideCount || location.submit) && (
         <Tiles tiles={[['Left the venue', `${location.outsideCount || 0}×`], ['Time outside venue', duration(location.outsideMs || 0)]]}/>
       )}
-      <ActivityLog entries={integrity.activity || []}/>
+      <ActivityLog entries={activity}/>
     </section>
   );
 }
@@ -298,7 +314,7 @@ export function StudentAnalysisModal({ code, registration, onClose, onSaved, sho
         ['Time taken', typeof data.attempt?.timeTakenSeconds === 'number' ? durationLabel(data.attempt.timeTakenSeconds) : '—']
       ]}/>
 
-      {showIntegrity && <IntegrityReport integrity={data.integrity} location={data.location}/>}
+      {showIntegrity && <IntegrityReport integrity={data.integrity} location={data.location} activity={data.activity || []}/>}
 
       {showIntegrity && data.location && (
         <section className="integrity-report">

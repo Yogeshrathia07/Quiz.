@@ -1,5 +1,8 @@
 import { Suspense } from 'react';
 import { lazyScreen, screens } from '../loaders.js';
+import { post } from '../../lib/api.js';
+import { dropCached } from '../../lib/cache.js';
+import { TEACHER_CLASSES } from '../../lib/classroom-paths.js';
 
 const CreatorScreen = lazyScreen(screens.creator, 'CreatorScreen');
 const DashboardScreen = lazyScreen(screens.dashboard, 'DashboardScreen');
@@ -27,7 +30,18 @@ export function AdminScreen({ code, area = 'quizzes', navigation, auth, go, show
   // are; a short "Test created" note says it worked, then fades.
   let screen;
   if (code === 'create') {
-    screen = <CreatorScreen go={go} onCreated={({ test }) => go(`/?admin=${encodeURIComponent(test.code)}`)} showToast={showToast}/>;
+    // Opened from a classroom (?classroom=CLS-...): the new quiz is given to it before its dashboard opens.
+    const classroom = new URLSearchParams(window.location.search).get('classroom');
+    const onCreated = async ({ test }) => {
+      if (classroom) {
+        try {
+          await post(`/api/admin/classrooms/${encodeURIComponent(classroom)}/quizzes`, { codes: [test.code] });
+          dropCached(TEACHER_CLASSES);
+        } catch (error) { showToast(`The quiz was made, but not added to the classroom: ${error.message}`); }
+      }
+      go(`/?admin=${encodeURIComponent(test.code)}`);
+    };
+    screen = <CreatorScreen go={go} onCreated={onCreated} showToast={showToast}/>;
   } else if (code === 'edit') {
     const editCode = new URLSearchParams(window.location.search).get('code');
     screen = <CreatorScreen key={editCode} editCode={editCode} go={go} showToast={showToast}/>;

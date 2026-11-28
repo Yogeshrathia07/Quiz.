@@ -96,6 +96,7 @@
   --white-rgb:255 255 255;
   --ink-rgb:14 16 21;
   --card-rgb:27 31 39;
+  --raised-rgb:35 40 51;       /* --bg-raised, for its see-through glass */
   --text-rgb:236 236 238;
   --muted-rgb:154 163 175;
   --primary-rgb:14 149 228;
@@ -129,6 +130,21 @@
   --space-0-5:2px; --space-1:4px; --space-1-5:6px; --space-2:8px; --space-2-5:10px; --space-3:12px;
   --space-3-5:14px; --space-4:16px; --space-5:20px; --space-6:24px; --space-8:32px; --space-10:40px; --space-12:48px;
 
+  /* Fixed control sizes: the same on every dashboard, whatever their labels say */
+  --control-height:40px;  /* the dashboard's switch and the button beside it */
+  --switch-width:312px;   /* the two-way switch (Overview | Students, Analysis | Results) */
+  --area-link-width:156px; /* "View results" / "Manage quiz" */
+  --touch-target:44px;    /* the least a finger can hit: smaller controls get an invisible hit area this big on touch screens */
+
+  /* Motion (Swiss: quick, plain, the same everywhere). A press answers at once, a hover eases in,
+     a panel or a pill takes a little longer; every one eases out. */
+  --dur-press:120ms;
+  --dur-hover:200ms;
+  --dur-panel:300ms;
+  --ease-out:cubic-bezier(.16,1,.3,1);    /* an exponential ease-out: quick to move, soft to land */
+  --ease-slide:cubic-bezier(.3,.7,.25,1); /* a pill sliding into place */
+  --ease-spring:cubic-bezier(.34,1.56,.64,1); /* a spring: past the mark a little, then settles (the Analysis view switch) */
+
   /* Radii */
   --radius-sm:8px;      /* tiles, inputs, small buttons */
   --radius-md:12px;     /* cards, panels */
@@ -137,10 +153,19 @@
   --font-sketch:"Segoe Print","Bradley Hand","Comic Sans MS",cursive; /* handwriting, from the device (the offline page) */
   --radius-sketch:255px 15px 225px 15px / 15px 225px 15px 255px; /* a hand-drawn outline (the offline page's game) */
 
-  /* Shadows */
-  --shadow-sm:0 2px 8px rgb(var(--black-rgb) / .28);   /* raised controls, chips */
-  --shadow-md:0 8px 24px rgb(var(--black-rgb) / .36);  /* menus, popovers, toasts */
-  --shadow-lg:0 24px 80px rgb(var(--black-rgb) / .42); /* windows */
+  /* Shadows: crisp and close (Swiss), a tight contact edge under a short soft fall - depth, never a halo.
+     Buttons and cards at rest have none; only what floats over the page does. */
+  --shadow-sm:0 1px 2px rgb(var(--black-rgb) / .34);                                     /* raised controls, chips */
+  --shadow-md:0 1px 2px rgb(var(--black-rgb) / .3), 0 6px 16px rgb(var(--black-rgb) / .34);  /* menus, popovers, toasts */
+  --shadow-lg:0 2px 6px rgb(var(--black-rgb) / .32), 0 18px 44px rgb(var(--black-rgb) / .44); /* windows */
+  /* Glass: menus and pop-up panels, the page showing through them. What is behind is blurred and
+     dimmed to 40% first, so at 85% the surface still keeps every text colour on it at 4.5:1 even over
+     pure white, such as a QR code (red, the hardest, 4.69:1: the surface comes out no lighter than #2D313B). */
+  --glass-fill:rgb(var(--raised-rgb) / .85);
+  --glass-shine:inset 0 1px 0 rgb(var(--white-rgb) / .14); /* a thin gloss along the top edge, behind no text */
+  --glass-blur:blur(18px) saturate(150%) brightness(.4);
+  --glass-edge:rgb(var(--white-rgb) / .1);
+  --glow-primary:0 0 0 3px rgb(var(--primary-rgb) / .24); /* a control lit up while its menu is open (the test's ⋮): a crisp ring, no halo */
 
   /* The names the stylesheets used before these tokens */
   --text-2:var(--text-muted); --text-3:var(--text-muted);

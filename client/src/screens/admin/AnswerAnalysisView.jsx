@@ -114,6 +114,7 @@ export function AnswerAnalysisView({ questions = [], students = [], answers, sea
   const [long, setLong] = useState(false);
   const [showScore, setShowScore] = useState(scoreShown);
   // The list's own filters and order (not the shared answer filter): ticked option ids and 'field-direction'.
+  // Its search (`search`) is in the Analysis tab's toolbar, over both halves.
   const [ticked, setTicked] = useState([]);
   const [sort, setSort] = useState('marks-desc');
   const promptRef = useRef(null);
@@ -286,7 +287,7 @@ export function AnswerAnalysisView({ questions = [], students = [], answers, sea
                 <span aria-hidden="true">Question {number}</span>
                 {typeOf(shownQuestion) && <span className="aa-type" aria-hidden="true">{typeOf(shownQuestion)}</span>}
                 <ChevronDown size={15} aria-hidden="true"/>
-                <select value={id} onChange={(event) => openQuestion(event.target.value)}
+                <select name="answer-analysis-question" value={id} onChange={(event) => openQuestion(event.target.value)}
                   aria-label={`Question ${number} of ${questions.length}${typeOf(shownQuestion) ? `, ${TYPE_SPOKEN[typeKey(shownQuestion)]}` : ''}. Choose another question`}>
                   {questions.map((question) => <option key={question.id} value={String(question.id)}>Q{questionNumber(question, questions)}{typeOf(question) ? ` · ${typeOf(question)}` : ''} · {questionText(question).slice(0, 100)}</option>)}
                 </select>
@@ -330,7 +331,7 @@ export function AnswerAnalysisView({ questions = [], students = [], answers, sea
                       const on = choice.chosen.has(option.index);
                       const not = choice.not.has(option.index);
                       return <li key={option.index}><label className={`aa-option${on ? ' is-ticked' : ''}${not ? ' is-not' : ''}`}>
-                        <input className="sr-only" type="checkbox" checked={on} onChange={() => toggleOption(option.index)}/>
+                        <input className="sr-only" type="checkbox" name="answer-analysis-option" value={option.index} checked={on} onChange={() => toggleOption(option.index)}/>
                         <span className={`aa-letter${option.correct ? ' is-key' : ''}`} data-tip={option.correct ? 'Correct answer' : undefined}><span className="sr-only">Option </span>{optionLetter(option.index)}{option.correct && <span className="sr-only"> (correct answer)</span>}</span>
                         <span className="aa-option-text"><RichText text={option.text}/>
                           {not && <span className="aa-not">Not picked</span>}

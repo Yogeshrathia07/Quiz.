@@ -24,5 +24,13 @@
 @import "./answer-filters.css";
 @import "./landscape.css";
 @import "./answer-analysis.css";
+/* feedback.css styles the feedback card after a test and the Analysis tab's Feedback view. */
+@import "./feedback.css";
+/* classroom.css styles classrooms: the list, a class from inside, its dialogs and the join page. */
+@import "./classroom.css";
 /* offline.css styles the Server offline page. */
 @import "./offline.css";
+/* switcher.css is the dashboard's two-way switch and the button beside it: fixed size, one sliding pill. */
+@import "./switcher.css";
+/* view-switch.css is the Analysis tab's view switch as a Google-style button group: names that fold open, a squeeze on press. */
+@import "./view-switch.css";

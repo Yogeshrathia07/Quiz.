@@ -33,12 +33,15 @@ const columnCount = (width) => (width <= 560 ? 1 : width >= 1180 ? 4 : width >= 
  * `sections`: custom { id, title, content, weight } blocks within the scrolling
  * columns (attendance's calendar). Weight estimates their height for packing.
  * `autoHideScrollbar`: opt in to the slim, activity-only blue scrollbar.
+ * `icon`: the button's icon (a filter funnel unless given). With `sorts` and
+ * no `groups` it is just a sort menu: the button names the order, and the
+ * panel has no count and no Select all.
  */
 export function FilterMenu({
   groups, rows, selected, onChange, icons = {}, title = 'Filter', allLabel = 'Everyone',
   counts: suppliedCounts = null, total = null, shown: suppliedShown = null,
   sorts = null, sort = null, onSort = () => {}, sortHint = null,
-  extra = null, extraActive = 0, extraLabel = null, onReset = null, sections = [], autoHideScrollbar = false
+  extra = null, extraActive = 0, extraLabel = null, onReset = null, sections = [], autoHideScrollbar = false, icon: Icon = ListFilter
 }) {
   const [open, setOpen] = useState(false);
   const scrollActivity = useAutoHideScrollbar();
@@ -74,7 +77,8 @@ export function FilterMenu({
   const field = sorts?.find((option) => option.id === fieldId) || sorts?.[0];
   const way = field?.directions.find((option) => option.id === wayId) || field?.directions[0];
   const sorted = Boolean(sorts && sort && sort !== usualSort);
-  const described = `${title}: ${summary}${sorted ? `, ${field.label} ${way.label}` : ''}`;
+  const sortOnly = Boolean(sorts) && !groups.length && !sections.length && !extra;
+  const described = sortOnly ? `${title}: ${field.label}, ${way.label}` : `${title}: ${summary}${sorted ? `, ${field.label} ${way.label}` : ''}`;
 
   // Its fields, its heading and the direction switch under them.
   // Optional custom controls share the scrollable area, so even a short phone can reach Done.
@@ -137,8 +141,8 @@ export function FilterMenu({
         title={described}
         onClick={() => setOpen((value) => !value)}
       >
-        <ListFilter size={16} aria-hidden="true"/>
-        <span className="filter-trigger-label toolbar-text">{summary}</span>
+        <Icon size={16} aria-hidden="true"/>
+        <span className="filter-trigger-label toolbar-text">{sortOnly ? field.label : summary}</span>
         <ChevronDown className="toolbar-chevron" size={15} strokeWidth={2.5} aria-hidden="true"/>
         {/* Shown only when the button is down to its icon: filters are on. */}
         {active > 0 && <span className="filter-trigger-badge" aria-hidden="true">{active}</span>}
@@ -151,7 +155,7 @@ export function FilterMenu({
         <div ref={panel} className={`filter-panel cols-${columns.length}${isDialog ? ' is-dialog' : ''}`} role="dialog" aria-label={title} style={style}>
           <div className="filter-panel-head">
             <strong>{title}</strong>
-            <span>{shown} of {overall} shown</span>
+            {!sortOnly && <span>{shown} of {overall} shown</span>}
             <button type="button" className="filter-close" aria-label="Close" title="Close" onClick={() => setOpen(false)}>
               <X size={17} aria-hidden="true"/>
             </button>
@@ -161,7 +165,7 @@ export function FilterMenu({
             {columns.map((column) => <div key={column[0].id} className="filter-col">{column.map(block)}</div>)}
           </div>
           <div className="filter-panel-foot">
-            <button type="button" className="button button-quiet button-small" disabled={every.every((id) => ticked.has(id))} onClick={() => onChange(every)}>Select all</button>
+            {!sortOnly && <button type="button" className="button button-quiet button-small" disabled={every.every((id) => ticked.has(id))} onClick={() => onChange(every)}>Select all</button>}
             <button type="button" className="button button-quiet button-small" disabled={!active && !sorted}
               onClick={() => { onChange([]); onReset?.(); if (sorted) onSort(usualSort); }}>Reset</button>
             <button type="button" className="button button-primary button-small" onClick={() => setOpen(false)}>Done</button>

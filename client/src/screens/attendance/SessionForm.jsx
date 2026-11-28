@@ -15,7 +15,7 @@ const venueBody = (values) => ({
  * real stop for someone sent the QR from outside the room - at the classroom
  * last used, which the teacher can change.
  */
-const formValues = (session, lastVenue) => (session ? {
+const formValues = (session, lastVenue, classroom) => (session ? {
   title: session.title,
   allowGuests: Boolean(session.allowGuests),
   oneMarkPerPhone: Boolean(session.oneMarkPerPhone),
@@ -24,7 +24,8 @@ const formValues = (session, lastVenue) => (session ? {
   locationLatitude: session.locationLatitude ?? '',
   locationLongitude: session.locationLongitude ?? ''
 } : {
-  title: '',
+  // A classroom's session starts with the classroom's name.
+  title: classroom?.title || '',
   allowGuests: false,
   oneMarkPerPhone: false,
   locationRequired: true,
@@ -33,9 +34,9 @@ const formValues = (session, lastVenue) => (session ? {
   locationLongitude: lastVenue?.locationLongitude ?? ''
 });
 
-/** A new session, or - given `session` - changing one already made. */
-export function SessionForm({ session = null, lastVenue = null, onSave, onCancel, showToast }) {
-  const [values, setValues] = useState(() => formValues(session, lastVenue));
+/** A new session, or - given `session` - changing one already made. `classroom`: a new session for that class. */
+export function SessionForm({ session = null, lastVenue = null, classroom = null, onSave, onCancel, showToast }) {
+  const [values, setValues] = useState(() => formValues(session, lastVenue, classroom));
   const [busy, setBusy] = useState(false);
   const set = (name, value) => setValues((current) => ({ ...current, [name]: value }));
   const idPrefix = session ? 'att-edit' : 'att';
@@ -50,6 +51,7 @@ export function SessionForm({ session = null, lastVenue = null, onSave, onCancel
 
   return (
     <form className="card min-card att-create" onSubmit={save}>
+      {classroom && <p className="att-class-note">For the classroom <strong>{classroom.title || classroom.code}</strong>: everyone in it who does not mark is on the absent list.</p>}
       <span className="field-label-row">
         <label className="field-label" htmlFor={`${idPrefix}-title`}>Class name</label>
         <InfoTip label="About the class name">Use the same name for every lecture: that is how the absent list and the register know the class.</InfoTip>

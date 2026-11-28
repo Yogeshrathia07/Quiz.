@@ -163,6 +163,20 @@ function placed(game, i) {
   return { ...game, board, marks, turn: otherMark(game.turn) };
 }
 
+// You against the computer, kept in this browser between visits (an outage can be long, or come again).
+const SCORE_KEY = 'offline-tic-tac-toe-score';
+const EMPTY_PAIR = { X: 0, O: 0, draw: 0 };
+function savedScore() {
+  try {
+    const kept = JSON.parse(window.localStorage.getItem(SCORE_KEY) || 'null');
+    if (kept && ['you', 'computer', 'draw'].every((key) => Number.isSafeInteger(kept[key]) && kept[key] >= 0)) {
+      return { you: kept.you, computer: kept.computer, draw: kept.draw };
+    }
+  } catch { /* storage may be blocked, or hold something else */ }
+  return { you: 0, computer: 0, draw: 0 };
+}
+const keepScore = (tally) => { try { window.localStorage.setItem(SCORE_KEY, JSON.stringify(tally)); } catch { /* storage may be blocked */ } };
+
 const CELL_NAMES = ['top left', 'top middle', 'top right', 'middle left', 'centre', 'middle right', 'bottom left', 'bottom middle', 'bottom right'];
 
 export function TicTacToe({ onPlaying }) {
@@ -171,17 +185,22 @@ export function TicTacToe({ onPlaying }) {
   const [computerFirst, setComputerFirst] = useState(true);
   const [first, setFirst] = useState('X');
   const [game, setGame] = useState(() => freshGame('X', 0, 'X'));
-  // Two players count wins by X and O; against the computer by who won, whichever mark each had.
-  const [score, setScore] = useState({ X: 0, O: 0, you: 0, computer: 0, draw: 0 });
+  // Against the computer the score counts who won, whichever mark each had, and is kept in this browser;
+  // two players count X and O for this visit only.
+  const [cpuScore, setCpuScore] = useState(savedScore);
+  const [pairScore, setPairScore] = useState(EMPTY_PAIR);
   const current = useRef(game);
   current.current = game;
+  useEffect(() => { keepScore(cpuScore); }, [cpuScore]);
 
   const commit = useCallback((next) => {
     current.current = next;
     setGame(next);
     if (!next.result) return;
-    const winner = next.result === 'draw' || !next.computer ? next.result : next.result === next.computer ? 'computer' : 'you';
-    setScore((tally) => ({ ...tally, [winner]: tally[winner] + 1 }));
+    if (next.computer) {
+      const winner = next.result === 'draw' ? 'draw' : next.result === next.computer ? 'computer' : 'you';
+      setCpuScore((tally) => ({ ...tally, [winner]: tally[winner] + 1 }));
+    } else setPairScore((tally) => ({ ...tally, [next.result]: tally[next.result] + 1 }));
   }, []);
   const startGame = useCallback((computer, cpuFirst, starts) => commit(computer
     ? freshGame('X', current.current.round + 1, cpuFirst ? 'X' : 'O')
@@ -210,7 +229,7 @@ export function TicTacToe({ onPlaying }) {
 
   const chooseMode = (computer) => {
     setVsComputer(computer);
-    setScore({ X: 0, O: 0, you: 0, computer: 0, draw: 0 });
+    if (!computer) setPairScore(EMPTY_PAIR);
     startGame(computer, computerFirst, first);
   };
   const chooseFirst = (choice) => {
@@ -221,8 +240,8 @@ export function TicTacToe({ onPlaying }) {
   const status = game.result === 'draw' ? 'It’s a draw.'
     : game.result && game.computer ? (game.result === game.computer ? 'Computer wins!' : 'You win!')
       : game.result ? `${game.result} wins!`
-      : !vsComputer ? `${game.turn}’s turn`
-        : game.turn === game.computer ? 'Thinking…' : `Your turn (${game.turn})`;
+        : !vsComputer ? `${game.turn}’s turn`
+          : game.turn === game.computer ? 'Thinking…' : `Your turn (${game.turn})`;
 
   return (
     <section className="ttt" aria-label="Tic-tac-toe">
@@ -268,9 +287,8 @@ export function TicTacToe({ onPlaying }) {
           </svg>
         </div>
         <p className="ttt-score">
-          {vsComputer ? <><span>You: {score.you}</span><span>Computer: {score.computer}</span></>
-            : <><span>X: {score.X}</span><span>O: {score.O}</span></>}
-          <span>Draws: {score.draw}</span>
+          {vsComputer ? <><span>You: {cpuScore.you}</span><span>Computer: {cpuScore.computer}</span><span>Draws: {cpuScore.draw}</span></>
+            : <><span>X: {pairScore.X}</span><span>O: {pairScore.O}</span><span>Draws: {pairScore.draw}</span></>}
         </p>
       </div>
     </section>

@@ -43,15 +43,15 @@ export function ChangePasswordModal({ onClose, showToast }) {
                 <label className="field-label" htmlFor="current-password">Current password</label>
                 <InfoTip label="Forgot your password?">Forgot it? Log out and use “Forgot password?” on the login page.</InfoTip>
               </span>
-              <input id="current-password" className="text-input" type="password" required autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)}/>
+              <input id="current-password" name="current-password" className="text-input" type="password" required autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)}/>
             </>
           ) : (
             <p className="help">Your account has no password yet (you signed in with Microsoft). Set one to also log in with your email.</p>
           )}
           <label className="field-label" htmlFor="new-password">New password</label>
-          <input id="new-password" className="text-input" type="password" required minLength="8" maxLength="128" autoComplete="new-password" placeholder="At least 8 characters" value={next} onChange={(event) => setNext(event.target.value)}/>
+          <input id="new-password" name="new-password" className="text-input" type="password" required minLength="8" maxLength="128" autoComplete="new-password" placeholder="At least 8 characters" value={next} onChange={(event) => setNext(event.target.value)}/>
           <label className="field-label" htmlFor="confirm-new-password">Confirm new password</label>
-          <input id="confirm-new-password" className="text-input" type="password" required autoComplete="new-password" value={confirm} onChange={(event) => setConfirm(event.target.value)}/>
+          <input id="confirm-new-password" name="confirm-new-password" className="text-input" type="password" required autoComplete="new-password" value={confirm} onChange={(event) => setConfirm(event.target.value)}/>
           <div className="modal-actions">
             <button className="button button-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : hasPassword ? 'Change password' : 'Set password'}</button>
           </div>
