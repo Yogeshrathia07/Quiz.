@@ -22,6 +22,8 @@ const clusteredProcess = () => process.env.QUIZ_CLUSTERED === 'true'
 const lockKey = (resource) => `${config.redis.keyPrefix}:lock:${encodeURIComponent(String(resource))}`;
 const cacheKey = (resource) => `${config.redis.keyPrefix}:cache:${encodeURIComponent(String(resource))}`;
 const cacheInvalidationChannel = () => `${config.redis.keyPrefix}:cache-invalidations`;
+const liveEventChannel = () => `${config.redis.keyPrefix}:live-events`;
+const liveEventListeners = new Set();
 const extensionThreshold = () => Math.max(500, Math.min(5_000, Math.floor(config.redis.lockTtlMs / 3)));
 const retryCount = () => Math.max(0, Math.ceil(config.redis.lockWaitMs / 100));
 
@@ -80,14 +82,22 @@ export async function initializeCoordination() {
   });
   manager.on('error', reportRedisError);
   try {
-    await subscriber.subscribe(cacheInvalidationChannel());
+    await subscriber.subscribe(cacheInvalidationChannel(), liveEventChannel());
   } catch (error) {
     subscriber.disconnect(false);
     client.disconnect(false);
     throw new Error(`Could not start Redis cache invalidation: ${error.message}`);
   }
   subscriber.on('message', (channel, resource) => {
-    if (channel === cacheInvalidationChannel()) localCache.delete(resource);
+    if (channel === cacheInvalidationChannel()) {
+      localCache.delete(resource);
+      return;
+    }
+    if (channel !== liveEventChannel()) return;
+    try {
+      const event = JSON.parse(resource);
+      for (const listener of liveEventListeners) listener(event);
+    } catch { /* an invalid notification never disrupts the exam */ }
   });
   redisClient = client;
   redisSubscriber = subscriber;
@@ -152,11 +162,14 @@ export async function cachedJson(resource, load, ttlMs = config.redis.testCacheM
 
   cacheCounters.misses += 1;
   // Collapse a same-worker burst to one MongoDB read.
-  if (cacheLoads.has(key)) return cloneJson(await cacheLoads.get(key));
+  // Every request for this resource shares one load - but none waits on it for
+  // good (waitForLoad): one stuck read must never hold every student of a test.
+  const shared = cacheLoads.get(key);
+  if (shared) return cloneJson(await waitForLoad(key, shared));
   const pending = Promise.resolve().then(load);
   cacheLoads.set(key, pending);
   try {
-    const value = await pending;
+    const value = await waitForLoad(key, pending);
     const json = cloneJson(value);
     localCache.set(key, { value: json, expiresAt: Date.now() + ttlMs });
     if (localCache.size > 5_000) localCache.delete(localCache.keys().next().value);
@@ -166,8 +179,35 @@ export async function cachedJson(resource, load, ttlMs = config.redis.testCacheM
     }
     return cloneJson(json);
   } finally {
-    cacheLoads.delete(key);
+    // Only this load's own entry: a stuck one already dropped may have a fresh successor.
+    if (cacheLoads.get(key) === pending) cacheLoads.delete(key);
   }
+}
+
+let lastSlowLoadLogAt = 0;
+
+/**
+ * Waits on a shared load, but not past cacheLoadTimeoutMs. Then the load stops
+ * being shared - the next request starts a fresh one - and this request answers
+ * "busy", which the student's device retries. Without this, one read that never
+ * came back held every student of a test until a restart (14 Oct 2026).
+ */
+function waitForLoad(key, pending) {
+  const ms = config.redis.cacheLoadTimeoutMs;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (cacheLoads.get(key) === pending) cacheLoads.delete(key);
+      cacheCounters.errors += 1;
+      if (Date.now() - lastSlowLoadLogAt > 10_000) {
+        lastSlowLoadLogAt = Date.now();
+        console.error(`Coordination: reading ${key} took over ${ms} ms; requests stopped waiting for it and read afresh.`);
+      }
+      const busy = new PublicTestError(503, 'The test server is slow to answer just now. Your device will try again; please stay on this page.', 'SERVER_BUSY');
+      reject(busy);
+    }, ms);
+    timer.unref?.();
+    pending.then((value) => { clearTimeout(timer); resolve(value); }, (error) => { clearTimeout(timer); reject(error); });
+  });
 }
 
 /** Invalidate locally and in Redis after a test-setting mutation. */
@@ -188,6 +228,27 @@ export const coordinationStats = () => ({
   cacheLoads: cacheLoads.size,
   cache: { ...cacheCounters }
 });
+
+/** Receive small, non-authoritative UI refresh signals in this Node worker. */
+export function onLiveEvent(listener) {
+  liveEventListeners.add(listener);
+  return () => liveEventListeners.delete(listener);
+}
+
+/**
+ * Signals are deliberately tiny: clients fetch their own authorised state
+ * after receiving one. Redis fans them out between workers; one local process
+ * calls its listeners directly for development.
+ */
+export async function publishLiveEvent(event) {
+  const payload = JSON.stringify({ ...event, at: Date.now() });
+  if (!redisClient) {
+    for (const listener of liveEventListeners) listener(JSON.parse(payload));
+    return;
+  }
+  try { await redisClient.publish(liveEventChannel(), payload); }
+  catch (error) { reportRedisError(error); }
+}
 
 const unavailable = (error) => {
   const wrapped = new PublicTestError(

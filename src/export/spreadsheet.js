@@ -1,6 +1,8 @@
+import { PassThrough } from 'node:stream';
 import ExcelJS from 'exceljs';
 import { integrityCells, integrityHeaders } from '../domain/integrity.js';
 import { oneLine, plainText } from '../domain/rich-text.js';
+import { NO_LOCATION_WORDS, mapLink } from '../domain/location-log.js';
 
 /**
  * The admin's Excel export. One workbook, one sheet per question you might ask
@@ -8,6 +10,8 @@ import { oneLine, plainText } from '../domain/rich-text.js';
  *
  *   Overview           how the class did, in a dozen numbers
  *   Results            one row per student: marks, timing, integrity
+ *   Marks              one row per paper, one column per question - marks
+ *                      typed into its short-answer cells upload back
  *   Answer grid        one row per student, one column per question - what
  *                      each student answered and whether it was right
  *   Question analysis  one row per question: how many got it right, and the
@@ -30,27 +34,29 @@ const FILL = {
   correct: 'FFDCF5E7',
   wrong: 'FFFBE1E1',
   pending: 'FFFFF2CC',
+  // Part of a question's marks (a short answer marked so).
+  partial: 'FFEAF5D3',
   blank: 'FFEFF1F4',
   notAsked: 'FFFFFFFF'
 };
 // Text on those fills, a shade darker so the word stands out, not just the colour.
-const TEXT = { correct: 'FF15803D', wrong: 'FFB91C1C', pending: 'FFB45309', blank: 'FF4B5563', notAsked: INK };
+const TEXT = { correct: 'FF15803D', wrong: 'FFB91C1C', pending: 'FFB45309', partial: 'FF4D7C0F', blank: 'FF4B5563', notAsked: INK };
 
 const headers = [
   'Name', 'College email', 'SAP ID', 'Registration status', 'Requested at',
-  'Attempt status', 'Started at', 'Submitted at', 'Answered', 'Score',
+  'Attempt status', 'Started at', 'Submitted at', 'Answered', 'Marks',
   'Fullscreen exits', 'Time outside fullscreen (seconds)', 'Attempt locked', 'Lock reason',
   ...integrityHeaders,
-  'Questions on paper', 'Percentage', 'Time taken (minutes)', 'Rank'
+  'Questions on paper', 'Out of (marks)', 'Percentage', 'Time taken (minutes)', 'Rank'
 ];
 const responseHeaders = [
   'Student', 'College email', 'SAP ID', 'Attempt status', 'Submitted at',
   'Question no.', 'Question type', 'Question', 'Student answer', 'Correct answer',
-  'Mark', 'Mark status', 'Answered at', 'Answered after (minutes)',
+  'Marks', 'Out of', 'Mark status', 'Answered at', 'Answered after (minutes)',
   'Time allowed (s)', 'Time spent (s)', 'Timed out'
 ];
-const columnWidths = [22, 30, 15, 18, 22, 18, 22, 22, 11, 9, 16, 31, 16, 32, ...integrityHeaders.map(() => 16), 14, 12, 16, 8];
-const responseColumnWidths = [22, 30, 15, 16, 22, 13, 16, 42, 38, 38, 10, 22, 22, 16, 14, 14, 11];
+const columnWidths = [22, 30, 15, 18, 22, 18, 22, 22, 11, 9, 16, 31, 16, 32, ...integrityHeaders.map(() => 16), 14, 12, 12, 16, 8];
+const responseColumnWidths = [22, 30, 15, 16, 22, 13, 16, 42, 38, 38, 9, 8, 22, 22, 16, 14, 14, 11];
 const logHeaders = ['Student', 'College email', 'SAP ID', 'When', 'What happened', 'Time away (seconds)', 'Detail'];
 const logColumnWidths = [22, 30, 15, 22, 34, 18, 48];
 
@@ -69,6 +75,43 @@ const clip = (text, length) => (String(text || '').length > length ? `${String(t
 const thin = { style: 'thin', color: { argb: LINE } };
 const box = { top: thin, left: thin, bottom: thin, right: thin };
 
+/*
+ * Styles are shared, never made afresh for each cell: a class of 5,000 on a
+ * 60-question paper is millions of cells, and an object or three apiece ran
+ * the export out of memory. One object per look, reused (never changed after).
+ */
+const shared = (make) => {
+  const cache = new Map();
+  return (...key) => {
+    const id = key.join('|');
+    if (!cache.has(id)) cache.set(id, make(...key));
+    return cache.get(id);
+  };
+};
+const fillOf = shared((argb) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } }));
+const bodyFont = shared((bold, argb) => ({ name: 'Aptos', size: 10, color: { argb }, ...(bold ? { bold: true } : {}) }));
+const bodyAlignment = shared((horizontal) => ({ vertical: 'middle', wrapText: true, ...(horizontal ? { horizontal } : {}) }));
+/*
+ * A cell's whole style, shared by every cell that looks alike. The library
+ * remembers the style it worked out for each style object, so a shared one is
+ * worked out once - not again for each of millions of cells, which took a
+ * minute on a 5,000-student test. Never changed after it is given to a cell.
+ */
+const bodyStyle = shared((bold, argb, horizontal, fillArgb, numFmt) => ({
+  font: bodyFont(bold, argb), alignment: bodyAlignment(horizontal), border: box,
+  ...(fillArgb ? { fill: fillOf(fillArgb) } : {}), ...(numFmt ? { numFmt } : {})
+}));
+
+// The big sheets are written a row at a time as they are made (buildTestSpreadsheet),
+// handing over to the compressor now and then rather than holding them whole.
+const ROWS_PER_BREATH = 2_000;
+const breathe = () => new Promise((resolve) => { setImmediate(resolve); });
+/** A finished row: styled, written out of memory, and every so often a moment for the writer to catch up. */
+async function done(row, count) {
+  row.commit();
+  if (count % ROWS_PER_BREATH === ROWS_PER_BREATH - 1) await breathe();
+}
+
 function styleHeader(row) {
   row.height = 30;
   row.eachCell((cell) => {
@@ -79,20 +122,27 @@ function styleHeader(row) {
   });
 }
 
-/** Body rows: thin borders, and every other row softly striped (a cell already coloured keeps its colour). */
+/** A body row: thin borders, and - every other row - a soft stripe (a cell already coloured keeps its colour). */
+/**
+ * `share`: the cell takes the one shared style itself - only where nothing
+ * changes the cell afterwards (the rows written as they go). Elsewhere a
+ * sheet may still set a column's date format over its cells, which would
+ * change every cell sharing that style, so each cell gets its own copy.
+ */
+function styleDataRow(row, striped, share = false) {
+  row.eachCell({ includeEmpty: true }, (cell) => {
+    const own = cell.style || {};
+    const colour = own.font?.color?.argb && own.font.color.argb !== INK ? own.font.color.argb : INK;
+    const solid = own.fill && own.fill.pattern === 'solid' ? own.fill.fgColor?.argb || '' : '';
+    const style = bodyStyle(Boolean(own.font?.bold), colour, own.alignment?.horizontal || '', solid || (striped ? ZEBRA : ''), own.numFmt || '');
+    cell.style = share ? style : { ...style };
+  });
+}
 function styleDataRows(sheet, firstRow, rowCount) {
-  for (let rowNumber = firstRow; rowNumber < firstRow + rowCount; rowNumber += 1) {
-    const striped = (rowNumber - firstRow) % 2 === 1;
-    sheet.getRow(rowNumber).eachCell({ includeEmpty: true }, (cell) => {
-      cell.font = { name: 'Aptos', size: 10, color: { argb: INK }, ...(cell.font?.bold ? { bold: true } : {}), ...(cell.font?.color && cell.font.color.argb !== INK ? { color: cell.font.color } : {}) };
-      cell.alignment = { vertical: 'middle', wrapText: true, ...(cell.alignment?.horizontal ? { horizontal: cell.alignment.horizontal } : {}) };
-      cell.border = box;
-      if (striped && !(cell.fill && cell.fill.pattern === 'solid')) paint(cell, ZEBRA);
-    });
-  }
+  for (let rowNumber = firstRow; rowNumber < firstRow + rowCount; rowNumber += 1) styleDataRow(sheet.getRow(rowNumber), (rowNumber - firstRow) % 2 === 1);
 }
 
-const paint = (cell, argb) => { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb } }; };
+const paint = (cell, argb) => { cell.fill = fillOf(argb); };
 
 const exportedAt = () => new Date().toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
@@ -111,14 +161,24 @@ function banner(sheet, title, subtitle, width) {
   sheet.getRow(1).height = 34;
   sheet.getRow(2).height = 22;
   sheet.properties.tabColor = { argb: BRAND };
-  sheet.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } };
+  sheet.pageSetup = { ...PAGE_SETUP };
 }
+const PAGE_SETUP = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } };
 
-/** Title, test code and export time above every sheet's table. */
-function sheetTitle(workbook, name, title, test, width = 8) {
-  const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 4, showGridLines: false }] });
+/**
+ * Title, test code and export time above every sheet's table. Its frozen
+ * panes, tab colour and printing are given as it is made: a sheet written as
+ * it goes has already put them down by the time anything is changed later.
+ */
+function sheetTitle(workbook, name, title, test, width = 8, views = [{ state: 'frozen', ySplit: 4, showGridLines: false }]) {
+  const sheet = workbook.addWorksheet(name, { views, properties: { tabColor: { argb: BRAND } }, pageSetup: { ...PAGE_SETUP } });
   banner(sheet, title, `Test code: ${test.code}  ·  Exported: ${exportedAt()}`, width);
   return sheet;
+}
+/** Column widths (and date formats), set before the first row is written. */
+function columns(sheet, widths, dates = {}) {
+  widths.forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
+  Object.entries(dates).forEach(([column, format]) => { sheet.getColumn(Number(column)).numFmt = format; });
 }
 
 function emptyNote(sheet, text) {
@@ -127,9 +187,11 @@ function emptyNote(sheet, text) {
 }
 
 function answerStatus(response) {
+  if (response.overridden) return `Marked by teacher (${response.marks} of ${response.maxMarks})`;
   if (!response.answered) return 'Not answered';
   if (response.manualGrading) {
     if (response.isCorrect === null) return 'Awaiting manual mark';
+    if (response.partial) return 'Manual part marks';
     return response.isCorrect ? 'Manual correct' : 'Manual incorrect';
   }
   return response.isCorrect ? 'Correct' : 'Incorrect';
@@ -139,13 +201,29 @@ const statusFill = (response) => {
   if (!response) return FILL.notAsked;
   if (!response.answered) return FILL.blank;
   if (response.isCorrect === null) return FILL.pending;
+  if (response.partial) return FILL.partial;
   return response.isCorrect ? FILL.correct : FILL.wrong;
 };
 
-/** Standard competition ranking (1, 2, 2, 4) over submitted scores, best first. */
+/** Handed in, then the result cancelled by the teacher: its row stays, out of every figure and rank. */
+const cancelledResult = (entry) => entry.status === 'rejected' && entry.attemptStatus === 'submitted';
+/** Whose marks count: a handed-in paper whose result stands. */
+const counted = (entry) => entry.attemptStatus === 'submitted' && !cancelledResult(entry);
+
+/** Standard competition ranking (1, 2, 2, 4) over the counted scores, best first. */
 function ranks(registrations) {
-  const scores = registrations.filter((entry) => entry.attemptStatus === 'submitted').map((entry) => Number(entry.score) || 0);
-  return (score) => (score === null || score === undefined ? '' : 1 + scores.filter((other) => other > score).length);
+  // Sorted once, highest first: a score's rank is one more than how many beat it.
+  const scores = registrations.filter(counted).map((entry) => Number(entry.score) || 0).sort((a, b) => b - a);
+  const beaten = (score) => {
+    let low = 0;
+    let high = scores.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (scores[middle] > score) low = middle + 1; else high = middle;
+    }
+    return low;
+  };
+  return (score) => (score === null || score === undefined ? '' : 1 + beaten(Number(score)));
 }
 
 /* ---------------------------------------------------------------- sheets */
@@ -154,11 +232,15 @@ function overviewSheet(workbook, dashboard) {
   const { test, registrations } = dashboard;
   const sheet = sheetTitle(workbook, 'Overview', `${test.title} — overview`, test);
   const submitted = registrations.filter((entry) => entry.attemptStatus === 'submitted');
-  const scores = submitted.map((entry) => Number(entry.score) || 0).sort((a, b) => a - b);
-  const outOf = Math.max(0, ...submitted.map((entry) => entry.totalQuestions || 0));
+  // The figures below are of the results that stand: a cancelled one is listed, never counted.
+  const standing = registrations.filter(counted);
+  const scores = standing.map((entry) => Number(entry.score) || 0).sort((a, b) => a - b);
+  const questionsPerPaper = Math.max(0, ...submitted.map((entry) => entry.totalQuestions || 0));
+  // Full marks per paper (domain/marks.js): the most any paper is worth.
+  const outOf = Math.max(0, ...submitted.map((entry) => entry.totalMarks || 0));
   const average = scores.length ? scores.reduce((total, value) => total + value, 0) / scores.length : null;
   const median = scores.length ? (scores[Math.floor((scores.length - 1) / 2)] + scores[Math.ceil((scores.length - 1) / 2)]) / 2 : null;
-  const times = submitted.map((entry) => minutesBetween(entry.startedAt, entry.submittedAt)).filter((value) => value !== '');
+  const times = standing.map((entry) => minutesBetween(entry.startedAt, entry.submittedAt)).filter((value) => value !== '');
   const leftOnce = registrations.filter((entry) => entry.integrity?.leaveCount > 0).length;
   const round = (value) => (value === null ? '—' : Math.round(value * 100) / 100);
 
@@ -167,13 +249,15 @@ function overviewSheet(workbook, dashboard) {
     ['Approved', registrations.filter((entry) => entry.status === 'approved').length],
     ['Started the test', registrations.filter((entry) => entry.attemptStatus).length],
     ['Submitted', submitted.length],
+    ['Results cancelled (not in the figures below)', submitted.length - standing.length],
     ['Still in progress', registrations.filter((entry) => entry.attemptStatus === 'in_progress').length],
-    ['Questions per paper', outOf || '—'],
-    ['Average score', round(average)],
+    ['Questions per paper', questionsPerPaper || '—'],
+    ['Full marks per paper', outOf || '—'],
+    ['Average marks', round(average)],
     ['Average percentage', average === null || !outOf ? '—' : `${percent(average, outOf)}%`],
-    ['Median score', round(median)],
-    ['Highest score', scores.length ? scores[scores.length - 1] : '—'],
-    ['Lowest score', scores.length ? scores[0] : '—'],
+    ['Median marks', round(median)],
+    ['Highest marks', scores.length ? scores[scores.length - 1] : '—'],
+    ['Lowest marks', scores.length ? scores[0] : '—'],
     ['Average time taken (minutes)', times.length ? round(times.reduce((total, value) => total + value, 0) / times.length) : '—'],
     ['Students who left the test at least once', leftOnce],
     ['Attempts locked right now', registrations.filter((entry) => entry.isLocked).length],
@@ -182,24 +266,25 @@ function overviewSheet(workbook, dashboard) {
       : test.endsAt ? `Ends ${new Date(test.endsAt).toLocaleString()}` : `${test.durationMinutes} minutes from the start`],
     ['How it ended', !test.isClosed ? 'Still open' : test.closedAutomatically ? 'Automatically at the end time' : 'Closed by the administrator']
   ];
+  columns(sheet, [42, 44]);
   const headerRow = sheet.getRow(4);
   headerRow.values = ['Measure', 'Value'];
   styleHeader(headerRow);
   rows.forEach((row) => sheet.addRow(row));
   styleDataRows(sheet, 5, rows.length);
-  sheet.getColumn(1).width = 42;
-  sheet.getColumn(2).width = 44;
+  sheet.commit?.();
 }
 
-function resultsSheet(workbook, dashboard) {
+async function resultsSheet(workbook, dashboard) {
   const { test, registrations } = dashboard;
   const sheet = sheetTitle(workbook, 'Results', test.title, test);
+  columns(sheet, columnWidths, { 5: 'yyyy-mm-dd hh:mm', 7: 'yyyy-mm-dd hh:mm', 8: 'yyyy-mm-dd hh:mm' });
   const rankOf = ranks(registrations);
-  const rows = registrations.map((registration) => [
+  const rowOf = (registration) => [
     registration.name,
     registration.email,
     registration.sapId,
-    registration.status,
+    cancelledResult(registration) ? `result cancelled${registration.rejectReason ? `: ${registration.rejectReason}` : ''}` : registration.status,
     asDate(registration.requestedAt),
     registration.attemptStatus || '',
     asDate(registration.startedAt),
@@ -212,21 +297,21 @@ function resultsSheet(workbook, dashboard) {
     registration.lockReason || '',
     ...integrityCells(registration.integrity),
     registration.totalQuestions || '',
-    registration.score === null || registration.score === undefined ? '' : percent(registration.score, registration.totalQuestions),
+    registration.totalMarks ?? '',
+    registration.score === null || registration.score === undefined ? '' : percent(registration.score, registration.totalMarks),
     minutesBetween(registration.startedAt, registration.submittedAt),
-    registration.attemptStatus === 'submitted' ? rankOf(registration.score) : ''
-  ]);
+    counted(registration) ? rankOf(registration.score) : ''
+  ];
   const headerRow = sheet.getRow(4);
   headerRow.values = headers;
   styleHeader(headerRow);
-  if (rows.length) {
-    rows.forEach((row) => sheet.addRow(row));
-    styleDataRows(sheet, 5, rows.length);
-  } else {
-    emptyNote(sheet, 'No registrations were recorded for this test.');
+  if (!registrations.length) emptyNote(sheet, 'No registrations were recorded for this test.');
+  for (const [index, registration] of registrations.entries()) {
+    const row = sheet.addRow(rowOf(registration));
+    styleDataRow(row, index % 2 === 1, true);
+    await done(row, index);
   }
-  columnWidths.forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
-  [5, 7, 8].forEach((column) => { sheet.getColumn(column).numFmt = 'yyyy-mm-dd hh:mm'; });
+  sheet.commit?.();
 }
 
 /**
@@ -234,13 +319,18 @@ function resultsSheet(workbook, dashboard) {
  * bank, so a question they were not given is left white; otherwise the cell
  * holds their answer, coloured by its mark.
  */
-function answerGridSheet(workbook, dashboard) {
+const GRID_FONT = { name: 'Aptos', size: 10, color: { argb: INK } };
+const GRID_ALIGNMENT = { vertical: 'top', wrapText: true };
+const GRID_BORDER = { bottom: { style: 'thin', color: { argb: 'FFE7E7EB' } }, right: { style: 'thin', color: { argb: 'FFE7E7EB' } } };
+const gridStyle = shared((fillArgb) => ({ font: GRID_FONT, alignment: GRID_ALIGNMENT, border: GRID_BORDER, ...(fillArgb ? { fill: fillOf(fillArgb) } : {}) }));
+
+async function answerGridSheet(workbook, dashboard) {
   const { test, registrations } = dashboard;
   const bank = dashboard.questionBank || [];
-  const sheet = sheetTitle(workbook, 'Answer grid', `${test.title} — every answer, side by side`, test);
-  sheet.getCell('A3').value = 'Green: correct · Red: incorrect · Yellow: awaiting manual mark · Grey: left blank · White: not on this student’s paper';
+  const sheet = sheetTitle(workbook, 'Answer grid', `${test.title} — every answer, side by side`, test, 8, [{ state: 'frozen', xSplit: 3, ySplit: 4, showGridLines: false }]);
+  columns(sheet, [24, 13, 10, ...bank.map(() => 26)]);
+  sheet.getCell('A3').value = 'Green: full marks · Light green: part marks · Red: no marks · Yellow: awaiting manual mark · Grey: left blank · White: not on this student’s paper';
   sheet.getCell('A3').font = { name: 'Aptos', size: 9, italic: true, color: { argb: MUTED } };
-  sheet.views = [{ state: 'frozen', xSplit: 3, ySplit: 4, showGridLines: false }];
 
   const byStudent = new Map();
   for (const response of dashboard.responses || []) {
@@ -250,7 +340,7 @@ function answerGridSheet(workbook, dashboard) {
   }
 
   const headerRow = sheet.getRow(4);
-  headerRow.values = ['Student', 'SAP ID', 'Score', ...bank.map((question) => `Q${question.number} (${question.type.toUpperCase()}${question.retired ? ', old version' : ''}): ${clip(oneLine(question.prompt), 60)}`)];
+  headerRow.values = ['Student', 'SAP ID', 'Marks', ...bank.map((question) => `Q${question.number} (${question.type.toUpperCase()}, ${question.maxMarks} mark${question.maxMarks === 1 ? '' : 's'}${question.retired ? ', old version' : ''}): ${clip(oneLine(question.prompt), 60)}`)];
   styleHeader(headerRow);
   headerRow.height = 60;
 
@@ -261,31 +351,26 @@ function answerGridSheet(workbook, dashboard) {
   });
 
   const students = registrations.filter((registration) => registration.attemptStatus);
-  students.forEach((registration) => {
+  if (!students.length) emptyNote(sheet, 'Nobody has started this test yet.');
+  for (const [index, registration] of students.entries()) {
     const answers = byStudent.get(registration.id) || byStudent.get(registration.email) || new Map();
     const row = sheet.addRow([
       registration.name,
       registration.sapId,
-      registration.score === null || registration.score === undefined ? '' : `${registration.score} / ${registration.totalQuestions}`,
+      registration.score === null || registration.score === undefined ? '' : `${registration.score} / ${registration.totalMarks}`,
       ...bank.map((question) => {
         const response = answers.get(question.id);
         if (!response) return '';
-        const mark = response.isCorrect === null ? '' : response.isCorrect ? ' ✓' : ' ✗';
+        const mark = response.isCorrect === null ? '' : response.partial ? ` (${response.marks}/${response.maxMarks})` : response.isCorrect ? ' ✓' : ' ✗';
         return response.answered ? `${response.selectedAnswer}${mark}` : '(blank)';
       })
     ]);
     row.eachCell({ includeEmpty: true }, (cell, column) => {
-      cell.font = { name: 'Aptos', size: 10, color: { argb: INK } };
-      cell.alignment = { vertical: 'top', wrapText: true };
-      cell.border = { bottom: { style: 'thin', color: { argb: 'FFE7E7EB' } }, right: { style: 'thin', color: { argb: 'FFE7E7EB' } } };
-      if (column > 3) paint(cell, statusFill(answers.get(bank[column - 4]?.id)));
+      cell.style = gridStyle(column > 3 ? statusFill(answers.get(bank[column - 4]?.id)) : '');
     });
-  });
-  if (!students.length) emptyNote(sheet, 'Nobody has started this test yet.');
-  sheet.getColumn(1).width = 24;
-  sheet.getColumn(2).width = 13;
-  sheet.getColumn(3).width = 10;
-  bank.forEach((_question, index) => { sheet.getColumn(index + 4).width = 26; });
+    await done(row, index);
+  }
+  sheet.commit?.();
 }
 
 /** Per question: who saw it, who got it right, and the favourite wrong answer. */
@@ -293,19 +378,24 @@ function questionAnalysisSheet(workbook, dashboard) {
   const { test } = dashboard;
   const bank = dashboard.questionBank || [];
   const sheet = sheetTitle(workbook, 'Question analysis', `${test.title} — question by question`, test);
+  columns(sheet, [7, 8, 46, 34, 14, 11, 11, 10, 11, 11, 12, 16, 34, 10]);
   const headerRow = sheet.getRow(4);
   headerRow.values = [
     'Q no.', 'Type', 'Question', 'Correct answer', 'On how many papers', 'Answered', 'Left blank',
-    'Correct', 'Incorrect', 'Awaiting mark', '% correct (of those who got it)', 'Most common wrong answer', 'Chosen by'
+    'Correct', 'Part marks', 'Incorrect', 'Awaiting mark', '% correct (of those who got it)', 'Most common wrong answer', 'Chosen by'
   ];
   styleHeader(headerRow);
 
-  const responses = dashboard.responses || [];
+  // Each question's answers gathered once, not looked for through every answer of the class per question.
+  const byQuestion = new Map(bank.map((question) => [question.id, []]));
+  for (const response of dashboard.responses || []) byQuestion.get(response.questionId)?.push(response);
   bank.forEach((question) => {
-    const forQuestion = responses.filter((response) => response.questionId === question.id);
+    const forQuestion = byQuestion.get(question.id);
     const answered = forQuestion.filter((response) => response.answered);
     const correct = answered.filter((response) => response.isCorrect === true).length;
-    const incorrect = answered.filter((response) => response.isCorrect === false);
+    // Part marks (a short answer marked so) are neither right nor wrong.
+    const partial = answered.filter((response) => response.partial).length;
+    const incorrect = answered.filter((response) => response.isCorrect === false && !response.partial);
     const pending = answered.filter((response) => response.isCorrect === null).length;
     const wrongCounts = new Map();
     if (!question.manualGrading) incorrect.forEach((response) => wrongCounts.set(response.selectedAnswer, (wrongCounts.get(response.selectedAnswer) || 0) + 1));
@@ -319,6 +409,7 @@ function questionAnalysisSheet(workbook, dashboard) {
       answered.length,
       forQuestion.length - answered.length,
       correct,
+      partial,
       incorrect.length,
       pending,
       forQuestion.length ? percent(correct, forQuestion.length) : '',
@@ -326,23 +417,30 @@ function questionAnalysisSheet(workbook, dashboard) {
       topWrongCount
     ]);
     const share = forQuestion.length ? correct / forQuestion.length : null;
-    if (share !== null) paint(row.getCell(11), share >= 0.7 ? FILL.correct : share >= 0.4 ? FILL.pending : FILL.wrong);
+    if (share !== null) paint(row.getCell(12), share >= 0.7 ? FILL.correct : share >= 0.4 ? FILL.pending : FILL.wrong);
   });
   if (bank.length) styleDataRows(sheet, 5, bank.length);
   else emptyNote(sheet, 'This test has no questions.');
-  [7, 8, 46, 34, 14, 11, 11, 10, 11, 12, 16, 34, 10].forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
+  sheet.commit?.();
 }
 
-function responsesSheet(workbook, dashboard) {
+async function responsesSheet(workbook, dashboard) {
   const { test } = dashboard;
   const sheet = sheetTitle(workbook, 'Responses', `${test.title} — answer details`, test);
+  columns(sheet, responseColumnWidths, { 5: 'yyyy-mm-dd hh:mm', 14: 'yyyy-mm-dd hh:mm' });
   const responses = dashboard.responses || [];
   const headerRow = sheet.getRow(4);
   headerRow.values = responseHeaders;
   styleHeader(headerRow);
+  // The question's words once per question, not worked out again for each of thousands of answers.
+  const prompts = new Map();
+  const promptOf = (response) => {
+    if (!prompts.has(response.prompt)) prompts.set(response.prompt, plainText(response.prompt));
+    return prompts.get(response.prompt);
+  };
   if (responses.length) {
-    responses.forEach((response) => {
-      const mark = response.isCorrect === null ? '' : response.isCorrect ? 1 : 0;
+    for (const [index, response] of responses.entries()) {
+      const mark = response.marks ?? '';
       const row = sheet.addRow([
         response.studentName,
         response.email,
@@ -351,10 +449,11 @@ function responsesSheet(workbook, dashboard) {
         asDate(response.submittedAt),
         response.questionNumber,
         String(response.type || '').toUpperCase(),
-        plainText(response.prompt),
+        promptOf(response),
         response.selectedAnswer,
         response.manualGrading ? 'Manual review' : response.correctAnswer,
         mark,
+        response.maxMarks ?? '',
         answerStatus(response),
         asDate(response.answeredAt),
         minutesBetween(response.startedAt, response.answeredAt),
@@ -363,28 +462,69 @@ function responsesSheet(workbook, dashboard) {
         response.timeSpentSeconds ?? '',
         response.timedOut === undefined || response.timedOut === null ? '' : response.timedOut ? 'Yes' : 'No'
       ]);
-      if (response.timedOut) paint(row.getCell(17), FILL.wrong);
-      paint(row.getCell(12), statusFill(response));
-    });
-    styleDataRows(sheet, 5, responses.length);
+      if (response.timedOut) paint(row.getCell(18), FILL.wrong);
+      paint(row.getCell(13), statusFill(response));
+      styleDataRow(row, index % 2 === 1, true);
+      await done(row, index);
+    }
   } else {
     emptyNote(sheet, 'No attempt responses were recorded for this test.');
   }
-  responseColumnWidths.forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
-  sheet.getColumn(5).numFmt = 'yyyy-mm-dd hh:mm';
-  sheet.getColumn(13).numFmt = 'yyyy-mm-dd hh:mm';
+  sheet.commit?.();
+}
+
+/** How a section ended for a student, in words (domain/sections.js sectionRecord). */
+const SECTION_ENDINGS = {
+  student: 'Moved on', time: 'Time ran out', missed: 'Missed (its time was over)', submitted: 'Handed in from here',
+  open: 'Being written', waiting: 'Waiting for it to open'
+};
+
+/** Sections: each student's marks in each section, and when they entered and left it. Only for a test with sections. */
+async function sectionsSheet(workbook, dashboard) {
+  const { test } = dashboard;
+  const sheet = sheetTitle(workbook, 'Sections', `${test.title} — marks and times by section`, test);
+  columns(sheet, [26, 32, 14, 22, 11, 11, 13, 10, 10, 20, 20, 12, 24], { 10: 'yyyy-mm-dd hh:mm:ss', 11: 'yyyy-mm-dd hh:mm:ss' });
+  const rows = dashboard.sectionRows || [];
+  const headerRow = sheet.getRow(4);
+  headerRow.values = ['Name', 'College email', 'SAP ID', 'Section', 'Questions', 'Answered', 'Answer any', 'Marks', 'Out of', 'Entered', 'Left', 'Minutes', 'How it ended'];
+  styleHeader(headerRow);
+  if (!rows.length) emptyNote(sheet, 'No student has begun this test yet.');
+  for (const [index, entry] of rows.entries()) {
+    const row = sheet.addRow([
+      entry.studentName,
+      entry.email,
+      entry.sapId,
+      entry.name,
+      entry.questions,
+      entry.answered,
+      entry.answerLimit ?? '',
+      // Still being marked: left blank rather than shown as a score it is not.
+      entry.ungraded ? '' : entry.score,
+      entry.totalMarks,
+      asDate(entry.enteredAt),
+      asDate(entry.finishedAt),
+      minutesBetween(entry.enteredAt, entry.finishedAt),
+      SECTION_ENDINGS[entry.how] || (entry.how ? entry.how : 'Not reached')
+    ]);
+    if (entry.how === 'time' || entry.how === 'missed') paint(row.getCell(13), FILL.wrong);
+    styleDataRow(row, index % 2 === 1, true);
+    await done(row, index);
+  }
+  sheet.commit?.();
 }
 
 /** Every departure, return, flag and lock, in order - the evidence behind the counts. */
-function integrityLogSheet(workbook, dashboard) {
+async function integrityLogSheet(workbook, dashboard) {
   const { test } = dashboard;
   const sheet = sheetTitle(workbook, 'Integrity log', `${test.title} — integrity log`, test);
+  columns(sheet, logColumnWidths, { 4: 'yyyy-mm-dd hh:mm:ss' });
   const log = dashboard.integrityLog || [];
   const headerRow = sheet.getRow(4);
   headerRow.values = logHeaders;
   styleHeader(headerRow);
-  if (log.length) {
-    log.forEach((entry) => sheet.addRow([
+  if (!log.length) emptyNote(sheet, 'Nobody left the test.');
+  for (const [index, entry] of log.entries()) {
+    const row = sheet.addRow([
       entry.studentName,
       entry.email,
       entry.sapId,
@@ -392,25 +532,26 @@ function integrityLogSheet(workbook, dashboard) {
       entry.label,
       entry.durationMs === null || entry.durationMs === undefined ? '' : Math.round(entry.durationMs / 1000),
       entry.detail || ''
-    ]));
-    styleDataRows(sheet, 5, log.length);
-  } else {
-    emptyNote(sheet, 'Nobody left the test.');
+    ]);
+    styleDataRow(row, index % 2 === 1, true);
+    await done(row, index);
   }
-  logColumnWidths.forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
-  sheet.getColumn(4).numFmt = 'yyyy-mm-dd hh:mm:ss';
+  sheet.commit?.();
 }
 
 /** Every student's test, minute by minute: joining, each answer and change, each exit and return, submitting. */
-function activitySheet(workbook, dashboard) {
+async function activitySheet(workbook, dashboard) {
   const { test } = dashboard;
   const sheet = sheetTitle(workbook, 'Activity log', `${test.title} — every student, minute by minute`, test);
+  columns(sheet, [26, 32, 14, 20, 34, 44, 14], { 4: 'yyyy-mm-dd hh:mm:ss' });
+  sheet.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 7 } };
   const rows = dashboard.activity || [];
   const headerRow = sheet.getRow(4);
   headerRow.values = ['Student', 'College email', 'SAP ID', 'Time', 'What happened', 'Details', 'Away (seconds)'];
   styleHeader(headerRow);
-  if (rows.length) {
-    rows.forEach((entry) => sheet.addRow([
+  if (!rows.length) emptyNote(sheet, 'No activity was recorded for this test.');
+  for (const [index, entry] of rows.entries()) {
+    const row = sheet.addRow([
       entry.studentName,
       entry.email,
       entry.sapId,
@@ -418,28 +559,188 @@ function activitySheet(workbook, dashboard) {
       entry.label,
       entry.detail || '',
       entry.durationMs === null || entry.durationMs === undefined ? '' : Math.round(entry.durationMs / 1000)
-    ]));
-    styleDataRows(sheet, 5, rows.length);
-  } else {
-    emptyNote(sheet, 'No activity was recorded for this test.');
+    ]);
+    styleDataRow(row, index % 2 === 1, true);
+    await done(row, index);
   }
-  [26, 32, 14, 20, 34, 44, 14].forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
-  sheet.getColumn(4).numFmt = 'yyyy-mm-dd hh:mm:ss';
-  sheet.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 7 } };
+  sheet.commit?.();
 }
 
+/**
+ * Where every student was, check by check: each try at Begin (refused ones
+ * too - from where they tried to get in) and each reading on the paper, with
+ * the position, how sure it was, how far from the venue, a map, and anything
+ * that looks like a faked location (domain/location-log.js).
+ */
+async function locationsSheet(workbook, dashboard) {
+  const { test } = dashboard;
+  const sheet = sheetTitle(workbook, 'Locations', `${test.title} — where every student was, check by check`, test, 13);
+  columns(sheet, [26, 32, 14, 20, 18, 18, 30, 13, 13, 13, 15, 52, 12], { 4: 'yyyy-mm-dd hh:mm:ss', 8: '0.000000', 9: '0.000000' });
+  sheet.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 12 } };
+  const rows = dashboard.locations || [];
+  const headerRow = sheet.getRow(4);
+  headerRow.values = ['Student', 'College email', 'SAP ID', 'Time', 'Taken when', 'Reading', 'At Begin', 'Latitude', 'Longitude', 'Accuracy (m)', 'From the venue (m)', 'Check', 'Map'];
+  styleHeader(headerRow);
+  if (!rows.length) emptyNote(sheet, 'No location was checked for this test yet.');
+  for (const [index, reading] of rows.entries()) {
+    const known = reading.latitude !== null && reading.longitude !== null;
+    const row = sheet.addRow([
+      reading.studentName,
+      reading.email,
+      reading.sapId,
+      asDate(reading.at),
+      TRIGGER_WORDS[reading.trigger] || reading.trigger || '',
+      READING_WORDS[reading.status] || '',
+      beginWords(reading),
+      known ? reading.latitude : '',
+      known ? reading.longitude : '',
+      reading.accuracyMeters ?? '',
+      reading.distanceMeters ?? '',
+      flagWords(reading),
+      known ? { text: 'Open map', hyperlink: mapLink(reading.latitude, reading.longitude) } : 'No position'
+    ]);
+    if (known) row.getCell(13).font = { color: { argb: 'FF1598D1' }, underline: true };
+    styleDataRow(row, index % 2 === 1, !known);
+    await done(row, index);
+  }
+  sheet.commit?.();
+}
+
+/* ------------------------------------------ the Marks sheet: marking in Excel */
+
+/**
+ * The Marks sheet, its hidden row naming each column, and the hidden copy of
+ * the marks as exported - all read back by services/marks-import.js.
+ */
+export const MARKS_SHEET = 'Marks';
+export const MARKS_BASE_SHEET = 'Marks as exported';
+export const MARKS_KEY_ROW = 5;
+const MARKS_FIRST_QUESTION = 6;
+const MARKS_EDITABLE = 'FFFFFBEA';
+
+/**
+ * One row per handed-in paper, one column per question: the marks each answer
+ * earned, any of them changed here and uploaded on the test's Results tab
+ * (services/marks-import.js); short answers still to mark are yellow. A hidden last column
+ * and a hidden row name each student and question, so the file finds its way
+ * back even with its rows sorted, and a hidden sheet keeps the marks as they
+ * were exported: the upload changes only what was typed over them, so a mark
+ * given in the app since is not undone by an older file. Total adds the row up
+ * as marks are typed.
+ */
+const MARKS_FONT = bodyFont(false, INK);
+const MARKS_TOTAL_FONT = bodyFont(true, INK);
+const MARKS_TEXT = { vertical: 'middle' };
+const MARKS_NUMBER = { vertical: 'middle', horizontal: 'center' };
+const marksStyle = shared((total, number, fillArgb) => ({
+  font: total ? MARKS_TOTAL_FONT : MARKS_FONT, alignment: number ? MARKS_NUMBER : MARKS_TEXT, border: box, ...(fillArgb ? { fill: fillOf(fillArgb) } : {})
+}));
+
+async function marksSheet(workbook, dashboard) {
+  const { test } = dashboard;
+  const bank = dashboard.questionBank || [];
+  const lastQuestion = MARKS_FIRST_QUESTION - 1 + bank.length;
+  const idColumn = lastQuestion + 1;
+  const sheet = sheetTitle(workbook, MARKS_SHEET, `${test.title} — marks`, test, Math.max(8, lastQuestion), [{ state: 'frozen', xSplit: 3, ySplit: MARKS_KEY_ROW, showGridLines: false }]);
+  columns(sheet, [26, 13, 30, 9, 9, ...bank.map(() => 14)]);
+  sheet.getColumn(idColumn).hidden = true;
+  sheet.getCell('A3').value = 'Change any mark - yellow cells are short answers still to mark - then upload this file on the test’s Results tab. A choice question’s mark you change becomes your own; type its automatic mark to go back to that.';
+  sheet.getCell('A3').font = { name: 'Aptos', size: 9, italic: true, color: { argb: MUTED } };
+
+  const headerRow = sheet.getRow(4);
+  headerRow.values = ['Student', 'SAP ID', 'College email', 'Total', 'Out of', ...bank.map((question) => (
+    `Q${question.number} · ${question.upload ? 'file upload' : question.manualGrading ? 'short answer' : question.type.toUpperCase()} · out of ${question.maxMarks}${question.retired ? ' (old version)' : ''}`
+  )), 'Registration'];
+  styleHeader(headerRow);
+  headerRow.height = 44;
+  // What each column is, for reading the file back.
+  const keys = ['name', 'sapId', 'email', 'total', 'outOf', ...bank.map((question) => `q:${question.id}`), `test:${test.code}`];
+  sheet.getRow(MARKS_KEY_ROW).values = keys;
+  sheet.getRow(MARKS_KEY_ROW).hidden = true;
+
+  const byStudent = new Map();
+  for (const response of dashboard.responses || []) {
+    if (!byStudent.has(response.registrationId)) byStudent.set(response.registrationId, new Map());
+    byStudent.get(response.registrationId).set(response.questionId, response);
+  }
+  const papers = (dashboard.registrations || []).filter((registration) => registration.attemptStatus === 'submitted');
+  const rowValues = (registration) => {
+    const answers = byStudent.get(registration.id) || new Map();
+    return [registration.name, registration.sapId || '', registration.email, null, registration.totalMarks ?? '',
+      ...bank.map((question) => answers.get(question.id)?.marks ?? null), registration.id];
+  };
+  if (!papers.length) {
+    sheet.getCell('A6').value = 'Nobody has handed in a paper yet.';
+    sheet.getCell('A6').font = { name: 'Aptos', size: 10, italic: true, color: { argb: MUTED } };
+  }
+  // Each question's column takes a mark from 0 to what it is worth: one rule for the column, not one per cell.
+  if (papers.length) {
+    const first = MARKS_KEY_ROW + 1;
+    const last = MARKS_KEY_ROW + papers.length;
+    bank.forEach((question, position) => {
+      const letter = sheet.getColumn(MARKS_FIRST_QUESTION + position).letter;
+      sheet.dataValidations.add(`${letter}${first}:${letter}${last}`, {
+        type: 'decimal', operator: 'between', allowBlank: true, formulae: [0, question.maxMarks],
+        showErrorMessage: true, errorTitle: 'Marks', error: `From 0 to ${question.maxMarks}.`
+      });
+    });
+  }
+  for (const [index, registration] of papers.entries()) {
+    const answers = byStudent.get(registration.id) || new Map();
+    const row = sheet.getRow(MARKS_KEY_ROW + 1 + index);
+    row.values = rowValues(registration);
+    // Total: the row added up, as marks are typed.
+    row.getCell(4).value = bank.length
+      ? { formula: `SUM(${row.getCell(MARKS_FIRST_QUESTION).address}:${row.getCell(lastQuestion).address})`, result: registration.score ?? 0 }
+      : 0;
+    // A question's cell: grey when not on this student's paper; a short answer still to mark stands out.
+    const shade = (column) => {
+      const question = bank[column - MARKS_FIRST_QUESTION];
+      if (!question) return '';
+      const response = answers.get(question.id);
+      if (!response) return FILL.blank;
+      return question.manualGrading ? (response.marks === null ? FILL.pending : MARKS_EDITABLE) : '';
+    };
+    row.eachCell({ includeEmpty: true }, (cell, column) => {
+      cell.style = marksStyle(column === 4, column >= 4, shade(column));
+    });
+    await done(row, index);
+  }
+  sheet.commit?.();
+
+  // The marks as exported, out of sight (written once the Marks sheet is finished: sheets go out one after another).
+  const base = workbook.addWorksheet(MARKS_BASE_SHEET, { state: 'veryHidden' });
+  base.addRow(keys).commit();
+  for (const [index, registration] of papers.entries()) await done(base.addRow(rowValues(registration)), index);
+  base.commit?.();
+}
+
+/**
+ * The whole test as one workbook, written as it is made - row by row, sheet by
+ * sheet, compressed on the way - so memory stays small however big the class:
+ * a 5,000-student, 60-question test is millions of cells.
+ */
 export async function buildTestSpreadsheet(dashboard) {
-  const workbook = new ExcelJS.Workbook();
+  const output = new PassThrough();
+  const chunks = [];
+  output.on('data', (chunk) => chunks.push(chunk));
+  const finished = new Promise((resolve, reject) => { output.once('end', resolve); output.once('error', reject); });
+  const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: output, useStyles: true, useSharedStrings: true });
   workbook.creator = 'Quiz';
   workbook.created = new Date();
   overviewSheet(workbook, dashboard);
-  resultsSheet(workbook, dashboard);
-  answerGridSheet(workbook, dashboard);
+  await resultsSheet(workbook, dashboard);
+  await marksSheet(workbook, dashboard);
+  await answerGridSheet(workbook, dashboard);
   questionAnalysisSheet(workbook, dashboard);
-  responsesSheet(workbook, dashboard);
-  integrityLogSheet(workbook, dashboard);
-  activitySheet(workbook, dashboard);
-  return Buffer.from(await workbook.xlsx.writeBuffer());
+  await responsesSheet(workbook, dashboard);
+  if (dashboard.test?.sections?.length) await sectionsSheet(workbook, dashboard);
+  await integrityLogSheet(workbook, dashboard);
+  await activitySheet(workbook, dashboard);
+  if (dashboard.test?.locationRequired || dashboard.locations?.length) await locationsSheet(workbook, dashboard);
+  await workbook.commit();
+  await finished;
+  return Buffer.concat(chunks);
 }
 
 /* ------------------------------------------------ one student's own paper */
@@ -458,6 +759,7 @@ const howItEnded = (by) => ({ student: 'You submitted it', time: 'Time ran out, 
 function studentResult(answer) {
   if (answer.manualGrading && answer.isCorrect === null) return answer.answered ? 'Awaiting marking' : 'Not answered';
   if (!answer.answered) return 'Not answered';
+  if (answer.partial) return `Part marks (${answer.marks} of ${answer.maxMarks})`;
   if (answer.manualGrading) return answer.isCorrect ? 'Correct (marked)' : 'Incorrect (marked)';
   return answer.isCorrect ? 'Correct' : 'Incorrect';
 }
@@ -465,6 +767,7 @@ const resultTone = (answer) => {
   if (answer.manualGrading && answer.answered && answer.isCorrect === null) return 'pending';
   if (!answer.answered) return 'blank';
   if (answer.isCorrect === null) return 'pending';
+  if (answer.partial) return 'partial';
   return answer.isCorrect ? 'correct' : 'wrong';
 };
 
@@ -521,7 +824,7 @@ function recordSection(sheet, rowNumber, title, rows) {
  * again after marking brings them in.
  */
 export async function buildStudentResponseSpreadsheet(data, { audit = false } = {}) {
-  const { test, student, registration = {}, attempt, integrity, activity = [], location, answers, summary } = data;
+  const { test, student, registration = {}, attempt, integrity, activity = [], location, locationTrail = [], device = null, answers, summary } = data;
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Quiz';
   workbook.created = new Date();
@@ -533,7 +836,7 @@ export async function buildStudentResponseSpreadsheet(data, { audit = false } = 
   sheet.getRow(3).height = 8;
 
   const final = summary.ungraded === 0;
-  tile(sheet, 'A', 'B', 'Score', `${summary.score} / ${summary.total}`, 'brand');
+  tile(sheet, 'A', 'B', 'Marks', `${summary.score} / ${summary.totalMarks ?? summary.total}`, 'brand');
   tile(sheet, 'C', 'C', 'Correct', summary.correct, 'correct');
   tile(sheet, 'D', 'D', 'Incorrect', summary.incorrect, 'wrong');
   tile(sheet, 'E', 'E', 'Not answered', summary.unanswered, 'blank');
@@ -567,7 +870,7 @@ export async function buildStudentResponseSpreadsheet(data, { audit = false } = 
   const headerRowNumber = 7 + details.length + 1;
   sheet.getRow(headerRowNumber - 1).height = 10;
   const headerRow = sheet.getRow(headerRowNumber);
-  headerRow.values = ['Q', 'Type', 'Question', 'Your answer', 'Correct answer', 'Result', 'Mark'];
+  headerRow.values = ['Q', 'Type', 'Question', 'Your answer', 'Correct answer', 'Result', 'Marks'];
   styleHeader(headerRow);
   answers.forEach((answer) => {
     const tone = resultTone(answer);
@@ -578,7 +881,7 @@ export async function buildStudentResponseSpreadsheet(data, { audit = false } = 
       answer.answered ? answer.selectedAnswer : '—',
       answer.manualGrading ? 'Marked by your teacher' : answer.correctAnswer,
       studentResult(answer),
-      answer.isCorrect === null ? '…' : answer.isCorrect ? 1 : 0
+      answer.marks === null || answer.marks === undefined ? '…' : `${answer.marks} / ${answer.maxMarks}`
     ]);
     [6, 7].forEach((column) => {
       paint(row.getCell(column), FILL[tone]);
@@ -608,7 +911,11 @@ export async function buildStudentResponseSpreadsheet(data, { audit = false } = 
   ]);
   next = recordSection(record, next, 'Your attempt', [
     ['Status', sentence(attempt.status)], ['Started', asDate(attempt.startedAt), true], ['Submitted', asDate(attempt.submittedAt), true],
-    ['How it ended', howItEnded(attempt.submittedBy)], ['Time taken', timeTaken]
+    ['How it ended', howItEnded(attempt.submittedBy)], ['Time taken', timeTaken],
+    ...(audit && device ? [
+      ['Began on', device.began || '—'], ['Device last seen', device.last],
+      ['Device notes', device.notes.join(' ') || 'None'], ['Device exception given', device.exception ? 'Yes' : 'No']
+    ] : [])
   ]);
   if (integrity) {
     recordSection(record, next, 'Leaving the test', [
@@ -618,8 +925,7 @@ export async function buildStudentResponseSpreadsheet(data, { audit = false } = 
       ...(audit ? [
         ['Longest time away', lasted((integrity.longestAwayMs || 0) / 1000)],
         ['Copy, cut, paste or drag attempts', (integrity.flags?.copy || 0) + (integrity.flags?.cut || 0) + (integrity.flags?.paste || 0) + (integrity.flags?.drop || 0)],
-        ['Text that appeared all at once', integrity.flags?.text_burst || 0],
-        ['Screenshot, print or developer-tools attempts', (integrity.flags?.screenshot || 0) + (integrity.flags?.print || 0) + (integrity.flags?.devtools || 0)],
+        ['Print attempts', integrity.flags?.print || 0],
         ['Attempt locked now', attempt.locked ? 'Yes' : 'No'],
         ['Lock reason', attempt.lockReason || '—']
       ] : [])
@@ -627,12 +933,12 @@ export async function buildStudentResponseSpreadsheet(data, { audit = false } = 
   }
   record.pageSetup.orientation = 'portrait';
 
-  if (audit) auditSheets(workbook, { test, student, integrity, activity, location });
+  if (audit) auditSheets(workbook, { test, student, integrity, activity, location, locationTrail });
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
 /** The Users page's audit download: the evidence behind the mark, event by event. */
-function auditSheets(workbook, { test, student, integrity, activity, location }) {
+function auditSheets(workbook, { test, student, integrity, activity, location, locationTrail = [] }) {
   const activitySheet = sheetTitle(workbook, 'Activity log', `${test.title} — ${student.name}'s activity`, test);
   activitySheet.getRow(4).values = ['When', 'What happened', 'Type', 'Details', 'Away (seconds)'];
   styleHeader(activitySheet.getRow(4));
@@ -688,5 +994,41 @@ function auditSheets(workbook, { test, student, integrity, activity, location })
   locationSheet.getColumn(1).width = 42;
   locationSheet.getColumn(2).width = 48;
   [12, 16].forEach((rowNumber) => { locationSheet.getCell(`B${rowNumber}`).numFmt = 'yyyy-mm-dd hh:mm:ss'; });
+
+  // Every try at Begin and every reading taken while the paper was open, with where it was and a map link.
+  if (!location && !locationTrail.length) return;
+  const readingsSheet = sheetTitle(workbook, 'Locations', `${test.title} — ${student.name}'s location readings`, test, 10);
+  readingsSheet.getRow(4).values = ['When', 'Latitude', 'Longitude', 'Accuracy (m)', 'From the venue (m)', 'Reading', 'Taken when', 'Map', 'At Begin', 'Check'];
+  styleHeader(readingsSheet.getRow(4));
+  if (locationTrail.length) {
+    locationTrail.forEach((reading) => {
+      const known = reading.latitude !== null && reading.longitude !== null;
+      const row = readingsSheet.addRow([
+        asDate(reading.at), known ? reading.latitude : '', known ? reading.longitude : '',
+        reading.accuracyMeters ?? '', reading.distanceMeters ?? '',
+        READING_WORDS[reading.status] || reading.status || '', TRIGGER_WORDS[reading.trigger] || reading.trigger || '',
+        known ? { text: 'Open map', hyperlink: mapLink(reading.latitude, reading.longitude) } : 'No reading',
+        beginWords(reading), flagWords(reading)
+      ]);
+      if (known) row.getCell(8).font = { color: { argb: 'FF1598D1' }, underline: true };
+    });
+    styleDataRows(readingsSheet, 5, locationTrail.length);
+  } else {
+    emptyNote(readingsSheet, 'No readings were kept for this paper.');
+  }
+  [22, 14, 14, 14, 18, 22, 22, 14, 30, 52].forEach((width, index) => { readingsSheet.getColumn(index + 1).width = width; });
+  readingsSheet.getColumn(1).numFmt = 'yyyy-mm-dd hh:mm:ss';
+  readingsSheet.getColumn(2).numFmt = '0.000000';
+  readingsSheet.getColumn(3).numFmt = '0.000000';
+  readingsSheet.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 10 } };
 }
+
+const READING_WORDS = { inRange: 'At the venue', outOfRange: 'Away from the venue', inconclusive: 'Could not tell' };
+const TRIGGER_WORDS = { begin: 'Tried to begin', start: 'Began', timer: 'Regular check', question: 'Changed question', manual: 'Checked again', blocked: 'While shut out', submit: 'At submit' };
+/** What a try at Begin came to; blank for a reading on the paper. */
+const BEGIN_RESULTS = { allowed: 'Let in', excepted: 'Let in by a location exception', outside: 'Refused: outside the venue', imprecise: 'Refused: only an approximate location' };
+const beginWords = (reading) => (reading.source !== 'begin' ? ''
+  : BEGIN_RESULTS[reading.result] || `Refused: no location (${NO_LOCATION_WORDS[reading.result] || NO_LOCATION_WORDS.unknown})`);
+/** Anything that looks like a faked location, in words. */
+const flagWords = (reading) => (reading.flags || []).map((flag) => flag.text).join('; ');
 

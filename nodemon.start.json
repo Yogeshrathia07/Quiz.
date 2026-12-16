@@ -1,0 +1,6 @@
+{
+  "watch": [".env", "package.json", "package-lock.json"],
+  "ext": "json",
+  "exec": "npm run build:client && node src/server.js",
+  "delay": 2500
+}

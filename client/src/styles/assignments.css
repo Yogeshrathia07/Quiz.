@@ -1,0 +1,407 @@
+/* Assignments (screens/assignment): the lists, a teacher's and a student's page, the form, uploads, groups and marking. */
+
+/* ---------------------------------------------------------- the lists */
+.asg-page{gap:var(--space-4)}
+.asg-list-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:var(--space-3)}
+.asg-list-head h1{margin:0;color:var(--text);font-size:clamp(1.35rem,2.2vw,1.75rem);font-weight:700;letter-spacing:-.025em}
+/* A title on its own (a student's list): level with the tools beside it. */
+.asg-list-head:has(>h1){align-items:center}
+.asg-list-head .help{margin:var(--space-1) 0 0}
+.asg-list-head>.button{display:inline-flex;align-items:center;gap:var(--space-1-5)}
+
+/* The teacher's assignment rows: name and date, no stripe; a thin line between rows, and the row lights up under the pointer. */
+.cls-items .cls-item.asg-row{padding:var(--space-2-5) var(--space-4);transition:background-color var(--dur-hover) var(--ease-out)}
+.cls-items .cls-item.asg-row:hover,.cls-items .cls-item.asg-row:focus-within{background:var(--bg-raised)}
+/* A red chip on a row lit up by the pointer or focus: its softer red, 6.35:1 there (plain red falls to 4.36:1). */
+.cls-items .cls-item.asg-row:hover .asg-chip.is-bad,.cls-items .cls-item.asg-row:focus-within .asg-chip.is-bad{color:var(--bad-soft)}
+/* Its name, and its date under it. */
+.cls-item-main.asg-row-link{display:grid;gap:var(--space-0-5)}
+.asg-row-date{color:var(--text-soft);font-size:var(--text-sm);font-variant-numeric:tabular-nums}
+.asg-row.is-archived .cls-item-main strong{color:var(--text-soft)}
+/* Its menu, as Google lists have it: the dots alone at rest, a grey circle under the pointer, a ring on keyboard focus. */
+.asg-row .action-menu>.icon-button{border-color:transparent;background:transparent;color:var(--text-soft)}
+.asg-row .action-menu>.icon-button:hover:not(:disabled),.asg-row .action-menu>.icon-button[aria-expanded="true"]{border-color:transparent;background:var(--bg-input);color:var(--text)}
+.asg-row .action-menu>.icon-button:active:not(:disabled){background:var(--secondary-fill)}
+.asg-row-tags{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1-5);margin-top:var(--space-1)}
+.asg-row-tags:empty{display:none}
+
+.asg-tag{display:inline-flex;align-items:center;gap:var(--space-1);padding:var(--space-0-5) var(--space-2);border:1px solid var(--border-strong);border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text-soft);font-size:var(--text-xs);font-weight:700;white-space:nowrap}
+.asg-tag.is-gold{border-color:rgb(var(--gold-rgb) / .45);background:rgb(var(--gold-rgb) / .1);color:var(--gold-text)}
+.asg-tag.is-warn{border-color:rgb(var(--warn-rgb) / .45);background:rgb(var(--warn-rgb) / .1);color:var(--warn)}
+.asg-tag.is-ok{border-color:rgb(var(--ok-rgb) / .45);background:rgb(var(--ok-rgb) / .1);color:var(--ok-text)}
+
+/* Where a hand-in, a group or a student's own work stands. */
+.asg-chip{display:inline-flex;align-items:center;padding:var(--space-0-5) var(--space-2);border-radius:var(--radius-pill);font-size:var(--text-xs);font-weight:750;white-space:nowrap}
+.asg-chip.is-muted{background:var(--bg-raised);color:var(--text-soft)}
+.asg-chip.is-info{background:rgb(var(--primary-rgb) / .14);color:var(--primary-text)}
+.asg-chip.is-ok{background:rgb(var(--ok-rgb) / .14);color:var(--ok-text)}
+.asg-chip.is-warn{background:rgb(var(--warn-rgb) / .14);color:var(--warn)}
+.asg-chip.is-gold{background:rgb(var(--gold-rgb) / .14);color:var(--gold-text)}
+.asg-chip.is-bad{background:rgb(var(--bad-rgb) / .14);color:var(--bad)}
+
+/* Where an assignment stands, on its page's top line. */
+.asg-state{display:inline-flex;align-items:center;gap:var(--space-1-5);font-size:var(--text-sm);font-weight:750}
+.asg-state::before{content:"";width:8px;height:8px;border-radius:var(--radius-pill);background:var(--text-muted)}
+.asg-state.is-live{color:var(--ok-text)}
+.asg-state.is-live::before{background:var(--ok)}
+.asg-state.is-late{color:var(--warn)}
+.asg-state.is-late::before{background:var(--warn)}
+.asg-state.is-soon{color:var(--primary-text)}
+.asg-state.is-soon::before{background:var(--primary)}
+.asg-state.is-done{color:var(--text-soft)}
+.asg-class-link{color:var(--primary-text);text-decoration:none}
+.asg-class-link:hover{text-decoration:underline}
+.asg-class-link:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+
+/* "Have a code?" on a student's list. */
+/* A student's list head: a search of their assignments (round, like the theme's), then sort & filter - the same height. */
+.asg-list-tools{display:flex;align-items:center;gap:var(--space-2)}
+.asg-list-tools .search-field{flex:0 1 280px}
+.asg-list-tools .search-field .text-input{height:var(--touch-target)}
+
+/* ------------------------------------------------------------ the form */
+/* Wider than other dialogs: its fields sit side by side. */
+.student-analysis-sheet.asg-dialog{width:min(100%,880px)}
+/* The title is the heading, typed in place: its text on the form's edge, clear of the close button. */
+.asg-title-row{margin:0 var(--space-12) var(--space-2) calc(-1 * var(--space-2))}
+.asg-title-input{display:block;width:100%;min-width:0;padding:var(--space-1) var(--space-2);border:1px solid transparent;border-radius:var(--radius-sm);background:transparent;color:var(--text);font:inherit;font-size:var(--text-lg);font-weight:700;transition:border-color var(--dur-hover) var(--ease-out),background-color var(--dur-hover) var(--ease-out),box-shadow var(--dur-hover) var(--ease-out)}
+.asg-title-input::placeholder{color:var(--text-muted)}
+.asg-title-input:hover{border-color:var(--border);background:var(--bg-input)}
+.asg-title-input:focus{outline:none;border-color:var(--primary);background:var(--bg-input);box-shadow:0 0 0 3px rgb(var(--primary-rgb) / .25)}
+/* Its switches on the right, after what they turn on. */
+.asg-form .switch-row,.asg-group-dialog .switch-row{flex-direction:row-reverse;justify-content:space-between;gap:var(--space-4)}
+.asg-form .switch-row .switch-row-text,.asg-group-dialog .switch-row .switch-row-text{flex:1;min-width:0}
+.asg-form{display:grid;gap:var(--space-2)}
+.asg-form-part{display:grid;gap:var(--space-2);padding:var(--space-4) 0;border-top:1px solid var(--border)}
+.asg-form-part:first-child{padding-top:0;border-top:0}
+.asg-form-part h3{margin:0;color:var(--text);font-size:var(--text-md);font-weight:750}
+.asg-form .field-label{margin-top:var(--space-1-5)}
+.asg-instructions .cls-editor{min-height:120px}
+/* Fields side by side where there is room, each a label over its box, one under another on a phone. */
+.asg-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,128px),1fr));gap:var(--space-3) var(--space-4);align-items:start}
+.asg-fields.is-pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+.asg-fields.is-when{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+.asg-fields .is-wide{grid-column:span 2}
+/* Each label the same small step above its box, whatever the box. */
+.asg-field,.asg-fields .stepper-field{display:grid;gap:var(--space-1-5);min-width:0}
+.asg-fields .field-label{margin:0}
+.asg-fields .text-input,.asg-fields .datetime-input{width:100%}
+.asg-fields.is-files .text-input{height:40px}
+.asg-fields .stepper{display:flex;width:100%;max-width:none;box-sizing:border-box}
+/* What a choice opened: tied to it by a line down its side. */
+.asg-depends{display:grid;gap:var(--space-2);margin-left:var(--space-2);padding-left:var(--space-4);border-left:2px solid var(--depends-line)}
+.asg-depends.asg-fields{gap:var(--space-3) var(--space-4)}
+.asg-form-actions{padding-top:var(--space-3);border-top:1px solid var(--border)}
+
+/* The kinds of file taken: toggle chips, outlined at rest, blue when chosen. */
+
+/* ------------------------------------------------------------- files */
+/* The teacher's own files in the assignment form: small cards in a row, then Attach files. Dropped files light it up. */
+.asg-attach{display:grid;justify-items:start;gap:var(--space-2);margin-top:var(--space-1);border-radius:var(--radius-sm);transition:background-color var(--dur-hover) var(--ease-out)}
+.asg-attach.is-over{outline:2px dashed var(--primary);outline-offset:var(--space-1);background:rgb(var(--primary-rgb) / .08)}
+.asg-attached-list{display:flex;flex-wrap:wrap;gap:var(--space-2);justify-self:stretch;margin:0;padding:0;list-style:none}
+.asg-attached{display:flex;align-items:center;gap:var(--space-2);min-width:0;max-width:min(100%,280px);padding:var(--space-1-5);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-raised)}
+.asg-attached-thumb,.asg-attached-icon{flex:none;width:32px;height:32px;border-radius:var(--radius-sm);background:var(--bg-input)}
+.asg-attached-thumb{object-fit:cover}
+.asg-attached-icon{display:grid;place-items:center;color:var(--primary-text)}
+.asg-attached-words{display:grid;flex:1;min-width:0}
+.asg-attached-name{overflow:hidden;color:var(--text);font-size:var(--text-sm);font-weight:650;text-overflow:ellipsis;white-space:nowrap}
+.asg-attached-words small{color:var(--text-muted);font-size:var(--text-xs)}
+.asg-attached .icon-button.asg-attached-remove{display:inline-grid;flex:none;place-items:center;width:28px;min-width:28px;height:28px;min-height:28px}
+.asg-attach-add{display:inline-flex;align-items:center;gap:var(--space-1-5)}
+.asg-files{display:grid;gap:var(--space-1-5);margin:0;padding:0;list-style:none}
+.asg-file{display:flex;align-items:center;gap:var(--space-3);min-width:0;padding:var(--space-2-5) var(--space-3);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-raised)}
+.asg-file>svg{flex:none;color:var(--primary-text)}
+.asg-file-main{display:grid;flex:1;gap:var(--space-0-5);min-width:0}
+.asg-file-name{overflow:hidden;color:var(--text);font-weight:650;text-overflow:ellipsis;white-space:nowrap;text-decoration:none}
+a.asg-file-name:hover{color:var(--primary-text);text-decoration:underline}
+a.asg-file-name:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.asg-file-main small{color:var(--text-muted);font-size:var(--text-sm)}
+.asg-file-error{display:inline-flex;align-items:center;gap:var(--space-1);color:var(--bad)}
+.asg-file-actions{display:flex;flex:none;align-items:center;gap:var(--space-1)}
+.asg-file-actions .button{display:inline-flex;align-items:center;gap:var(--space-1)}
+.asg-file-actions .icon-button{display:inline-grid;place-items:center;width:34px;min-width:34px;height:34px;min-height:34px;text-decoration:none}
+.asg-file-remove:hover:not(:disabled){border-color:rgb(var(--bad-rgb) / .6);color:var(--bad)}
+.asg-file.is-failed{border-color:rgb(var(--bad-rgb) / .45)}
+.asg-file.is-waiting>svg{color:var(--warn)}
+.asg-progress{display:block;height:4px;margin-top:var(--space-1);overflow:hidden;border-radius:var(--radius-pill);background:var(--bg-input)}
+.asg-progress>span{display:block;height:100%;border-radius:inherit;background:var(--primary);transition:width var(--dur-hover) var(--ease-out)}
+.asg-files.is-sending{margin-top:var(--space-1-5)}
+
+/* Where files are dropped or chosen: a dashed box that lights up blue as files are dragged over it. */
+/* Where files are chosen or dropped (FileDrop): one dashed tile, the whole of it a button; Take photo under it on a phone only. */
+.asg-drop-area{display:grid;gap:var(--space-2)}
+.asg-drop{display:flex;align-items:center;gap:var(--space-3);width:100%;min-height:var(--touch-target);padding:var(--space-4);border:1.5px dashed var(--border-strong);border-radius:var(--radius-md);background:transparent;color:var(--text-soft);font:inherit;text-align:left;cursor:pointer;transition:border-color var(--dur-hover) var(--ease-out),background-color var(--dur-hover) var(--ease-out)}
+.asg-drop>svg{flex:none;color:var(--primary-text)}
+.asg-drop:hover:not(:disabled),.asg-drop.is-over{border-color:var(--primary);background:rgb(var(--primary-rgb) / .06)}
+.asg-drop:active:not(:disabled){background:rgb(var(--primary-rgb) / .12)}
+.asg-drop:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.asg-drop:disabled{opacity:.6;cursor:not-allowed}
+.asg-drop-words{display:grid;gap:var(--space-0-5);min-width:0}
+.asg-drop-words strong{color:var(--text);font-size:var(--text-base)}
+.asg-drop-words span{color:var(--text-muted);font-size:var(--text-sm)}
+.asg-camera-button{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-1-5)}
+@media (hover:hover) and (pointer:fine){.asg-camera-button{display:none}}
+
+/* --------------------------------------------------------- hand-ins */
+.asg-handins-bar .search-field{flex:1 1 240px}
+/* Every hand-in row as tall as one with its Mark button, so the list keeps an even rhythm. */
+.cls-item.asg-handin{align-items:center;min-height:58px}
+.asg-handin-main{display:flex;flex:1;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-3);min-width:0;padding:0;border:0;border-radius:var(--radius-sm);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.asg-handin-who{display:flex;flex:0 1 auto;align-items:baseline;gap:var(--space-2);min-width:0}
+.asg-handin-main .asg-row-tags{margin-top:0}
+/* Handed in for the student when the assignment closed: its button in yellow, the notice colour - its tooltip and name say why. */
+.asg-handin .cls-step.is-auto{border-color:rgb(var(--gold-rgb) / .55);background:rgb(var(--gold-rgb) / .12);color:var(--gold-text)}
+.asg-handin .cls-step.is-auto:hover:not(:disabled){border-color:rgb(var(--gold-rgb) / .8);background:rgb(var(--gold-rgb) / .24);color:var(--gold-text)}
+.asg-handin .cls-step.is-auto:active:not(:disabled){background:rgb(var(--gold-rgb) / .32)}
+.asg-handin-main:disabled{cursor:default}
+.asg-handin-main strong{overflow:hidden;color:var(--text);font-weight:700;text-overflow:ellipsis;white-space:nowrap}
+.asg-handin-main:hover:not(:disabled) strong{color:var(--primary-text)}
+.asg-handin-main:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.asg-handin-main small{flex:none;color:var(--text-muted);font-size:var(--text-sm);font-variant-numeric:tabular-nums}
+.asg-handin.is-missing .asg-handin-main strong{color:var(--text-soft)}
+.asg-left{color:var(--text-muted);font-weight:600}
+.asg-marks{color:var(--text);font-size:var(--text-base);font-weight:750;font-variant-numeric:tabular-nums}
+.asg-place{display:inline-flex;align-items:center;gap:var(--space-1);color:var(--text-soft);font-size:var(--text-xs);font-weight:700}
+.asg-place.is-at_venue,.asg-place.is-excepted{color:var(--ok-text)}
+.asg-place.is-uncertain{color:var(--gold-text)}
+.asg-place.is-outside,.asg-place.is-none{color:var(--bad)}
+.asg-pages{display:flex;align-items:center;justify-content:center;gap:var(--space-3);padding:var(--space-3) var(--space-4);border-top:1px solid var(--border);color:var(--text-soft);font-size:var(--text-sm)}
+.asg-pages .icon-button{display:inline-grid;place-items:center}
+
+/* One hand-in, marked. */
+.asg-handin-body{display:grid;gap:var(--space-4)}
+.asg-handin-facts{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin:0;color:var(--text-soft);font-size:var(--text-sm)}
+.asg-sub{display:flex;align-items:center;gap:var(--space-1-5);margin:0 0 var(--space-2);color:var(--text);font-size:var(--text-md);font-weight:750}
+.asg-sub>svg{color:var(--primary-text)}
+.asg-members{display:grid;gap:var(--space-1-5);margin:0;padding:0;list-style:none}
+.asg-member{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3);padding:var(--space-2) var(--space-3);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-raised)}
+.asg-member-main{display:flex;flex:1 1 120px;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-2);min-width:0}
+.asg-member>.icon-button{flex:none}
+.asg-member-main strong{color:var(--text);font-weight:700}
+.asg-member-main small{width:100%;color:var(--text-muted);font-size:var(--text-sm)}
+.asg-member-mark{display:flex;flex:1 1 100%;gap:var(--space-2)}
+.asg-member-mark .text-input[type="number"]{width:110px;flex:none}
+.asg-member-mark .text-input:not([type="number"]){flex:1}
+.asg-done{display:inline-flex;align-items:center;gap:var(--space-1);color:var(--text-muted);font-size:var(--text-sm);font-weight:700}
+.asg-done.is-done{color:var(--ok-text)}
+.asg-tries{display:grid;gap:var(--space-1-5);margin:0;padding:0;list-style:none;color:var(--text-soft);font-size:var(--text-sm)}
+.asg-tries li{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-3)}
+.asg-tries a{color:var(--primary-text)}
+.asg-flag{width:100%;color:var(--gold-text)}
+.asg-marking{display:grid;gap:var(--space-2);padding-top:var(--space-3);border-top:1px solid var(--border)}
+.asg-marks-wrap{display:flex;align-items:center;gap:var(--space-2);color:var(--text-soft);font-weight:700}
+.asg-marks-field .text-input{width:120px}
+.asg-feedback{min-height:96px}
+.asg-marking .min-actions .button{display:inline-flex;align-items:center;gap:var(--space-1-5)}
+
+/* ------------------------------------------------------------ groups */
+.asg-group.is-pending{background:rgb(var(--gold-rgb) / .04)}
+.asg-member-chips{display:flex;flex-wrap:wrap;gap:var(--space-1-5);margin:var(--space-1-5) 0 0;padding:0;list-style:none}
+.asg-member-chips li{display:inline-flex;align-items:center;gap:var(--space-1);padding:var(--space-0-5) var(--space-2);border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--bg-raised);color:var(--text-soft);font-size:var(--text-xs);font-weight:650}
+.asg-member-chips li.is-done{border-color:rgb(var(--ok-rgb) / .45);color:var(--ok-text)}
+.asg-member-chips svg{color:var(--gold-text)}
+.asg-member-chips li.is-done svg:last-child{color:var(--ok-text)}
+.asg-ungrouped-tools{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:var(--space-3);padding:var(--space-2) var(--space-4) var(--space-3)}
+.asg-ungrouped-tools .button{display:inline-flex;align-items:center;gap:var(--space-1-5)}
+.asg-random{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--space-2)}
+.asg-pick-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:var(--space-1-5);margin:0;padding:0 var(--space-4) var(--space-4);list-style:none}
+.asg-pick{display:flex;align-items:center;gap:var(--space-2-5);padding:var(--space-2) var(--space-3);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-raised);cursor:pointer;transition:border-color var(--dur-hover) var(--ease-out),background-color var(--dur-hover) var(--ease-out)}
+.asg-pick:hover{border-color:var(--border-strong);background:var(--bg-input)}
+.asg-pick:has(input:checked){border-color:rgb(var(--primary-rgb) / .6);background:rgb(var(--primary-rgb) / .1)}
+.asg-pick:has(input:focus-visible){outline:2px solid var(--primary);outline-offset:2px}
+.asg-pick span{display:grid;min-width:0}
+.asg-pick strong{overflow:hidden;color:var(--text);font-size:var(--text-sm);text-overflow:ellipsis;white-space:nowrap}
+.asg-pick small{color:var(--text-muted);font-size:var(--text-xs)}
+.asg-ask{width:min(440px,100%)}
+
+/* ------------------------------------------------------ teacher's brief */
+.asg-brief{padding:var(--space-4) var(--space-5)}
+.asg-brief-part+.asg-brief-part{margin-top:var(--space-4);padding-top:var(--space-4);border-top:1px solid var(--border)}
+.asg-brief-part>.help{margin:0 0 var(--space-2)}
+.asg-rules{display:grid;gap:var(--space-1);margin:0;padding-left:var(--space-5);color:var(--text-soft);font-size:var(--text-sm)}
+
+/* ------------------------------------------------- a student's assignment */
+/* AssignmentView.jsx, the same in the popup over a list and on the page its link opens: its title with the (i) holding everything else
+   about it, one line of where it stands, the Group button beside them; then the brief, and the work under it. */
+.asg-view{display:grid;gap:var(--space-5);min-width:0}
+.asg-view-head{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"top top" "title action" "due action";align-items:center;gap:var(--space-1) var(--space-4)}
+.asg-view-top{grid-area:top;margin-bottom:var(--space-2)}
+.asg-view-title{display:flex;grid-area:title;align-items:center;gap:var(--space-1);min-width:0}
+.asg-view-title>h1,.asg-view-title>h2{min-width:0;margin:0;color:var(--text);font-size:clamp(1.35rem,2.2vw,1.75rem);font-weight:700;letter-spacing:-.025em;line-height:1.25;overflow-wrap:anywhere}
+.asg-view-head>.asg-due{grid-area:due}
+.asg-view-head>.asg-group-button{grid-area:action;align-self:start}
+.asg-due{margin:0;color:var(--text-soft);font-size:var(--text-sm);font-weight:500;line-height:1.6}
+.asg-due .asg-state{font-size:inherit}
+.asg-due .asg-chip{margin-left:var(--space-2);vertical-align:middle}
+.asg-view-body{display:grid;align-items:start;gap:var(--space-5)}
+.asg-view-brief{display:grid;gap:var(--space-4);min-width:0}
+.asg-view-brief .material-text{color:var(--text);font-size:var(--text-base);line-height:1.6}
+/* Its paragraphs and lists apart (the shared .rich-text p rule sets them to 0); a list close under the line that leads into it. */
+.asg-view-brief .material-text>*+*{margin-top:var(--space-3)}
+.asg-view-brief .material-text>p+ul,.asg-view-brief .material-text>p+ol{margin-top:var(--space-1)}
+/* A picture the teacher attached, seen whole in the brief. */
+.asg-brief-pictures{display:grid;gap:var(--space-3)}
+.asg-brief-picture{display:block;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-raised);cursor:zoom-in;transition:border-color var(--dur-hover) var(--ease-out)}
+.asg-brief-picture:hover{border-color:var(--border-strong)}
+.asg-brief-picture img{display:block;width:100%;max-height:420px;object-fit:contain}
+/* The work at the bottom, under the brief - a line between them. */
+.asg-view-work{display:grid;gap:var(--space-3);min-width:0}
+.asg-view-brief+.asg-view-work{padding-top:var(--space-5);border-top:1px solid var(--border)}
+/* On a page of its own (its link), in one card. */
+.asg-page-card{padding:var(--space-6)}
+/* The popup over a list: as large as the screen allows; the ✕ in a gutter of its own, level with the Group button. */
+.student-analysis-sheet.asg-popup{display:flex;flex-direction:column;width:min(100%,1280px);height:100%;max-height:none;overflow:hidden;padding:0}
+/* Only its inside scrolls, so the ✕ stays put. */
+.asg-popup-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--space-6) calc(var(--space-6) + var(--control-height) + var(--space-4)) var(--space-6) var(--space-6)}
+.student-analysis-sheet.asg-popup>.modal-close{top:var(--space-6);right:var(--space-6);width:var(--control-height);min-width:var(--control-height);height:var(--control-height);min-height:var(--control-height)}
+.asg-view.is-popup .asg-view-head{grid-template-areas:"title action" "due action"}
+.asg-popup-note{display:grid;justify-items:start;gap:var(--space-3)}
+.asg-popup-note>h2{margin:0;font-size:var(--text-xl)}
+/* The teacher's assignment page: its title, and the (i) with where it stands beside it. */
+.asg-head-title{display:flex;align-items:center;gap:var(--space-2)}
+.asg-head-title>h1{min-width:0}
+/* The student's group (StudentGroup.jsx): one button at the top right of the assignment, and the window it opens. */
+.asg-group-button{display:inline-flex;flex:none;align-items:center;gap:var(--space-1-5);max-width:100%}
+.asg-group-button-name{overflow:hidden;max-width:220px;text-overflow:ellipsis;white-space:nowrap}
+.asg-group-button .cls-tab-count{margin-left:var(--space-0-5)}
+.student-analysis-sheet.asg-group-dialog{width:min(100%,600px)}
+.asg-group-dialog>h2{overflow-wrap:anywhere}
+.asg-group-rules{margin:calc(-1 * var(--space-2)) 0 var(--space-4);color:var(--text-muted);font-size:var(--text-sm)}
+.asg-group-view{display:grid;gap:var(--space-3)}
+.asg-group-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3)}
+.asg-group-choice{display:grid;justify-items:start;align-content:start;gap:var(--space-1-5);padding:var(--space-4);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-raised);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:border-color var(--dur-hover) var(--ease-out),background-color var(--dur-hover) var(--ease-out)}
+.asg-group-choice:hover{border-color:var(--primary);background:var(--bg-input)}
+.asg-group-choice:active{background:var(--secondary-fill)}
+.asg-group-choice:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.asg-group-choice>svg{color:var(--primary-text)}
+.asg-group-choice strong{font-size:var(--text-base);font-weight:750}
+.asg-group-choice small{color:var(--text-soft);font-size:var(--text-sm);line-height:1.4}
+.asg-request{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-3);border:1px solid rgb(var(--gold-rgb) / .45);border-radius:var(--radius-sm);background:rgb(var(--gold-rgb) / .08);color:var(--text)}
+.asg-request>svg{flex:none;color:var(--gold-text)}
+.asg-request p{flex:1;min-width:0;margin:0;font-size:var(--text-sm)}
+.asg-request .button{flex:none}
+.asg-request.is-declined{border-color:rgb(var(--bad-rgb) / .45);background:rgb(var(--bad-rgb) / .08)}
+.asg-request.is-declined>svg{color:var(--bad)}
+.asg-request .icon-button.asg-request-dismiss{display:inline-grid;flex:none;place-items:center;width:32px;min-width:32px;height:32px;min-height:32px}
+.asg-group-list{display:grid;gap:var(--space-2);margin:0;padding:0;list-style:none}
+.asg-group-card{display:grid;gap:var(--space-1-5);padding:var(--space-3);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-raised)}
+.asg-group-card-head{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-3);min-width:0}
+.asg-group-card-head strong{overflow-wrap:anywhere;color:var(--text);font-weight:750}
+.asg-places{flex:none;color:var(--text-soft);font-size:var(--text-sm);font-weight:700;font-variant-numeric:tabular-nums}
+.asg-group-card-text{margin:0;color:var(--text-soft);font-size:var(--text-sm);overflow-wrap:anywhere}
+.asg-group-card-members{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1);margin:0;color:var(--text-muted);font-size:var(--text-sm)}
+.asg-group-card-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--space-2)}
+.asg-group-card-foot .button{display:inline-flex;align-items:center;gap:var(--space-1)}
+.asg-group-empty{display:grid;justify-items:start;gap:var(--space-2)}
+.asg-group-empty p{margin:0;color:var(--text-soft)}
+.asg-group-empty .button{display:inline-flex;align-items:center;gap:var(--space-1-5)}
+.asg-group-status{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1-5)}
+.asg-group-part{display:grid;gap:var(--space-2)}
+.asg-group-part-title{display:flex;align-items:center;gap:var(--space-1-5);margin:0;color:var(--text);font-size:var(--text-sm);font-weight:750}
+.asg-request-actions{display:flex;flex:none;gap:var(--space-2);margin-left:auto}
+.asg-add-link{display:inline-flex;align-items:center;gap:var(--space-1-5);justify-self:start}
+.asg-add-classmate{display:grid;gap:var(--space-2)}
+.asg-add-classmate-bar{display:flex;align-items:center;gap:var(--space-2)}
+.asg-add-classmate .asg-members{max-height:min(280px,40vh);overflow-y:auto;overscroll-behavior:contain}
+.asg-add-classmate .asg-member .button{display:inline-flex;align-items:center;gap:var(--space-1);margin-left:auto}
+.asg-group-settings{gap:0}
+.asg-group-footer{justify-content:space-between;align-items:center;padding-top:var(--space-3);border-top:1px solid var(--border)}
+.asg-group-footer .button{display:inline-flex;align-items:center;gap:var(--space-1-5)}
+.asg-group-footer>:only-child{margin-left:auto}
+.asg-group-hint{margin:calc(-1 * var(--space-1)) 0 0;text-align:right}
+.asg-group-description{min-height:64px;resize:vertical}
+.asg-note{margin:0;padding:var(--space-2) var(--space-3);border-left:3px solid var(--primary);border-radius:var(--radius-sm);background:var(--bg-raised);color:var(--text-soft);font-size:var(--text-sm)}
+.asg-note.is-bad{border-left-color:var(--bad)}
+.asg-returned{display:grid;gap:var(--space-2);padding:var(--space-3) var(--space-4);border:1px solid rgb(var(--ok-rgb) / .35);border-radius:var(--radius-md);background:rgb(var(--ok-rgb) / .06)}
+.asg-score{margin:0;color:var(--text-soft);font-size:var(--text-lg)}
+.asg-score strong{color:var(--text);font-size:var(--text-2xl);font-variant-numeric:tabular-nums}
+.asg-feedback-text{margin:0;color:var(--text);line-height:var(--leading-loose);white-space:pre-wrap}
+.asg-work-actions{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+.asg-work-actions .button{display:inline-flex;align-items:center;gap:var(--space-1-5)}
+
+/* ------------------------------------------------------------- phones */
+@media (max-width:640px){
+  .asg-list-head{align-items:stretch}
+  .asg-list-head>.button,.asg-list-tools{width:100%}
+  .asg-list-tools .search-field{flex:1 1 auto}
+  .asg-group{flex-wrap:wrap}
+  /* A hand-in on a phone: its name keeps room; the right side (status, marks, button) stays beside it when it fits, else drops under it, to the right. */
+  .asg-handin-who{flex-wrap:wrap;column-gap:var(--space-2);row-gap:0}
+  .cls-item.asg-handin{flex-wrap:wrap}
+  .asg-handin-main{flex:1 1 170px}
+  .asg-handin .cls-item-actions{margin-left:auto}
+  /* An assignment row: its name and date beside its one button - a long name wraps, never cut off. */
+  .asg-row .cls-item-main strong{white-space:normal;overflow-wrap:anywhere}
+  .asg-brief{padding:var(--space-4)}
+  .asg-work-actions .button{flex:1 1 100%;justify-content:center}
+  .asg-fields.is-pair{grid-template-columns:minmax(0,1fr)}
+  .asg-fields .is-wide{grid-column:1/-1}
+  .asg-ungrouped-tools{align-items:stretch}
+  .asg-random{width:100%}
+  /* Create or Join: one under the other. */
+  .asg-group-choices{grid-template-columns:minmax(0,1fr)}
+  .asg-group-button-name{max-width:28vw}
+  /* A student's assignment on a phone: the title has the whole width - the Group button above it, beside Back (its page) or the ✕ (the popup). */
+  .asg-view.is-page .asg-view-head{grid-template-columns:minmax(0,1fr);grid-template-areas:"top" "title" "due";column-gap:var(--space-3)}
+  .asg-view.is-page .asg-view-head.has-action{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"top action" "title title" "due due"}
+  .asg-view.is-page .asg-view-top{margin-bottom:0}
+  .asg-view.is-popup .asg-view-head{grid-template-columns:minmax(0,1fr);grid-template-areas:"title" "due";padding-right:0}
+  .asg-view.is-popup .asg-view-head:not(.has-action) .asg-view-title{padding-right:calc(var(--control-height) + var(--space-2))}
+  .asg-view.is-popup .asg-view-head.has-action{grid-template-areas:"action" "title" "due"}
+  .asg-view.is-popup .asg-view-head>.asg-group-button{justify-self:end;margin-right:calc(var(--control-height) + var(--space-2))}
+  .asg-view.is-popup .asg-view-head.has-action>.asg-group-button{margin-bottom:var(--space-2)}
+  .asg-page-card{padding:var(--space-4)}
+  .asg-view-brief+.asg-view-work{padding-top:var(--space-4)}
+}
+
+/* The popup on a phone or small tablet: the whole screen. */
+@media (max-width:760px){
+  .qr-preview-overlay:has(>.asg-popup){padding:0}
+  /* Here the whole of it scrolls, the ✕ with it: no room for a gutter of its own. */
+  .student-analysis-sheet.asg-popup{display:block;height:100%;max-height:none;overflow-y:auto;border-radius:0;padding:0}
+  .asg-popup-scroll{overflow:visible;padding:var(--space-4)}
+  .student-analysis-sheet.asg-popup>.modal-close{top:var(--space-4);right:var(--space-4)}
+  .asg-popup-note{padding-right:calc(var(--control-height) + var(--space-2))}
+}
+/* Between a phone and a tablet: the head as on a wide screen, kept clear of the ✕. */
+@media (min-width:641px) and (max-width:760px){
+  .asg-view.is-popup .asg-view-head{padding-right:calc(var(--control-height) + var(--space-3))}
+}
+
+/* ------------------------------------- a test's file-upload question */
+.fa-answer{display:grid;gap:var(--space-3)}
+.fa-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.fa-actions .button{display:inline-flex;align-items:center;gap:var(--space-1-5);min-height:var(--touch-target)}
+.fa-count{margin-left:auto;color:var(--text-muted);font-size:var(--text-sm);font-weight:700}
+.fa-note{margin:0;color:var(--text-muted);font-size:var(--text-sm)}
+/* The camera, over the whole paper: the picture, then Cancel and a round shutter. */
+.fa-camera{position:fixed;inset:0;z-index:1000;display:grid;grid-template-rows:minmax(0,1fr) auto;background:var(--bg-deep)}
+.fa-camera-view{width:100%;height:100%;min-height:0;object-fit:contain;background:var(--bg-deep)}
+.fa-camera-bar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:var(--space-3);padding:var(--space-4) var(--space-5) calc(var(--space-4) + env(safe-area-inset-bottom));background:var(--bg-nav)}
+.fa-camera-bar>:first-child{justify-self:start}
+.fa-camera-bar>:last-child{justify-self:end}
+.fa-camera-wait{position:absolute;top:40%;left:0;right:0;margin:0;padding:0 var(--space-6);color:var(--text-soft);text-align:center}
+.fa-camera-bar .button{min-width:110px;min-height:var(--touch-target)}
+.fa-shutter{display:grid;place-items:center;width:68px;height:68px;padding:0;border:3px solid var(--text);border-radius:var(--radius-pill);background:transparent;cursor:pointer;transition:transform var(--dur-press) var(--ease-out)}
+.fa-shutter>span{width:52px;height:52px;border-radius:var(--radius-pill);background:var(--text);transition:background-color var(--dur-hover) var(--ease-out)}
+.fa-shutter:hover>span{background:var(--text-soft)}
+.fa-shutter:active{transform:scale(.94)}
+.fa-shutter:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+.fa-shutter:disabled{opacity:.5;cursor:default}
+.fa-camera-problem{display:grid;align-content:center;justify-items:center;gap:var(--space-3);padding:var(--space-6);color:var(--text);text-align:center}
+.fa-camera-problem>svg{color:var(--warn)}
+.fa-camera-problem p{max-width:420px;margin:0;color:var(--text-soft);line-height:var(--leading)}
+
+/* The review window: a file-upload answer's files, pictures shown in place. */
+.review-files{display:grid;gap:var(--space-2);margin:var(--space-2) 0 0;padding:0;list-style:none}
+.review-files li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.review-files a{color:var(--primary-text);font-weight:650}
+.review-file-picture{display:block;width:100%}
+.review-file-picture img{display:block;max-width:100%;max-height:min(42vh,380px);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-raised)}
+.review-file-late{color:var(--gold-text);font-size:var(--text-xs);font-weight:700}
+
+/* The creator: a file-upload question's rules, spaced as the rest of its form. */
+.question-upload-rules{display:grid;gap:var(--space-2);margin-top:var(--space-1)}
+.question-upload-rules .field-label{margin-top:var(--space-1-5)}
+.question-upload-rules .asg-fields{margin-top:var(--space-1)}

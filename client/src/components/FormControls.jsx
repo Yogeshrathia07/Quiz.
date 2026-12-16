@@ -1,46 +1,59 @@
 import { useState } from 'react';
+import { Minus, Plus } from 'lucide-react';
 import { QUESTION_LAYOUTS } from '../lib/quiz.js';
+import { HoverText, useHoverHint } from './useHoverHint.jsx';
 
 /**
  * The clickable controls the test forms are built from, so the create form,
  * "Edit test setup" and "Edit running test" all look and behave alike.
  */
 
-/** A titled group inside a form grid: "Timing", "Questions", ... */
-export function FormGroupTitle({ title, hint }) {
+/** What each option does, as an (i) lists it - the one chosen now marked - and `more`, a last line. */
+export function OptionNotes({ options, value, more = null }) {
   return (
-    <div className="form-wide form-group-title">
-      <h2>{title}</h2>
-      {hint && <p>{hint}</p>}
-    </div>
+    <span className="info-tip-list">
+      {options.filter((option) => option.description).map((option) => (
+        <span key={String(option.value)} className={option.value === value ? 'is-on' : undefined}>
+          <strong>{option.title}</strong>{option.description}
+        </span>
+      ))}
+      {more && <span>{more}</span>}
+    </span>
   );
 }
 
 /**
- * One choice out of a few, as a segmented control. Only the chosen option's
- * description is shown, as one line underneath, so the form stays short.
+ * One choice out of a few, as a segmented control. What each option does
+ * shows when its label is pointed at, tapped or reached with Tab - never as a
+ * line under it, never an icon. `info={false}`: nothing here, where a section
+ * heading above says it; without a label, `ariaLabel` names the choice for a
+ * screen reader.
  */
-export function ChoiceCards({ label, value, options, onChange, idPrefix }) {
+export function ChoiceCards({ label, value, options, onChange, idPrefix, more = null, disabled = false, info = true, ariaLabel }) {
   const labelId = `${idPrefix}-label`;
-  const chosen = options.find((option) => option.value === value);
+  const notes = info && (more || options.some((option) => option.description))
+    ? <OptionNotes options={options} value={value} more={more}/> : null;
+  const segments = (
+    <div className="segmented choice-segments" role="radiogroup" aria-labelledby={label ? labelId : undefined} aria-label={label ? undefined : ariaLabel}>
+      {options.map((option) => (
+        <button
+          key={String(option.value)}
+          type="button"
+          role="radio"
+          aria-checked={option.value === value}
+          className={option.value === value ? 'is-on' : ''}
+          disabled={disabled}
+          onClick={() => onChange(option.value)}
+        >
+          {option.title}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <div className="choice-field">
-      {label && <span className="field-label" id={labelId}>{label}</span>}
-      <div className="segmented choice-segments" role="radiogroup" aria-labelledby={label ? labelId : undefined}>
-        {options.map((option) => (
-          <button
-            key={String(option.value)}
-            type="button"
-            role="radio"
-            aria-checked={option.value === value}
-            className={option.value === value ? 'is-on' : ''}
-            onClick={() => onChange(option.value)}
-          >
-            {option.title}
-          </button>
-        ))}
-      </div>
-      {chosen?.description && <p className="help choice-help">{chosen.description}</p>}
+      {label && <span className="field-label" id={labelId}><HoverText info={notes}>{label}</HoverText></span>}
+      {segments}
     </div>
   );
 }
@@ -56,30 +69,49 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 /**
  * A number with − and + buttons, plus one-tap presets. The field still accepts
- * typing, so an unusual value is one edit away.
+ * typing, so an unusual value is one edit away. `info`: what it does, shown when
+ * the label is pointed at or tapped, and read out with the number.
  */
-export function Stepper({ id, label, value, min = 0, max = 100, step = 1, onChange, unit, presets = [], hint, disabled = false }) {
+export function Stepper({ id, label, value, min = 0, max = 100, step = 1, onChange, unit, presets = [], info = null, disabled = false, hideLabel = false }) {
   const number = Number(value) || 0;
   const set = (next) => onChange(clamp(Math.round(Number(next) || 0), min, max));
+  const about = useHoverHint(info && !hideLabel ? info : null);
   return (
     <div className="stepper-field">
-      {label && <label className="field-label" htmlFor={id}>{label}</label>}
-      <div className={`stepper${disabled ? ' is-disabled' : ''}`}>
-        <button type="button" aria-label={`Decrease ${label || ''}`} disabled={disabled || number <= min} onClick={() => set(number - step)}>−</button>
-        <input
-          id={id}
-          type="number"
-          inputMode="numeric"
-          min={min}
-          max={max}
-          disabled={disabled}
-          value={value}
-          onChange={(event) => onChange(event.target.value === '' ? '' : clamp(Number(event.target.value), min, max))}
-          onBlur={() => set(value)}
-        />
-        {unit && <span className="stepper-unit">{unit}</span>}
-        <button type="button" aria-label={`Increase ${label || ''}`} disabled={disabled || number >= max} onClick={() => set(number + step)}>+</button>
+      {/* `hideLabel`: named for screen readers only, where the group around it already says what it is. */}
+      {label && (
+        <label className={hideLabel ? 'sr-only' : 'field-label'} htmlFor={id}>
+          {about.hint ? <span {...about.anchor} className="hover-text">{label}</span> : label}
+        </label>
+      )}
+      {/* Disabled, the whole control says so - its unit word too, which fades with it. */}
+      {/* The number and its unit stay together ("4 of 8"), centred between the two round buttons; the number's box is as wide as its digits. */}
+      <div className={`stepper${disabled ? ' is-disabled' : ''}`} aria-disabled={disabled || undefined}>
+        <button type="button" aria-label={`Decrease ${label || ''}`} disabled={disabled || number <= min} onClick={() => set(number - step)}>
+          <Minus size={16} strokeWidth={2.5} aria-hidden="true"/>
+        </button>
+        <span className="stepper-value">
+          <input
+            id={id}
+            name={id}
+            aria-describedby={about.describedBy}
+            type="number"
+            inputMode="numeric"
+            min={min}
+            max={max}
+            disabled={disabled}
+            value={value}
+            style={{ width: `calc(${Math.max(1, String(value ?? '').length)}ch + var(--space-3))` }}
+            onChange={(event) => onChange(event.target.value === '' ? '' : clamp(Number(event.target.value), min, max))}
+            onBlur={() => set(value)}
+          />
+          {unit && <span className="stepper-unit">{unit}</span>}
+        </span>
+        <button type="button" aria-label={`Increase ${label || ''}`} disabled={disabled || number >= max} onClick={() => set(number + step)}>
+          <Plus size={16} strokeWidth={2.5} aria-hidden="true"/>
+        </button>
       </div>
+      {about.hint}
       {presets.length > 0 && (
         <div className="quick-picks stepper-presets" role="group" aria-label={`${label || 'Value'} presets`}>
           {presets.map(([preset, text]) => (
@@ -89,7 +121,6 @@ export function Stepper({ id, label, value, min = 0, max = 100, step = 1, onChan
           ))}
         </div>
       )}
-      {hint && <p className="help">{hint}</p>}
     </div>
   );
 }
@@ -97,6 +128,13 @@ export function Stepper({ id, label, value, min = 0, max = 100, step = 1, onChan
 /* ------------------------------------------------ choices shared by forms */
 
 export const LAYOUT_OPTIONS = QUESTION_LAYOUTS.map(([value, title, description]) => ({ value, title, description }));
+
+/** Which devices may sit a test (src/domain/device.js decides what a device is). */
+export const DEVICE_OPTIONS = [
+  { value: 'any', title: 'Phone or laptop', description: 'Any device. Each student’s device is still shown to you.' },
+  { value: 'phone', title: 'Phones only', description: 'Phones and tablets. A laptop or desktop cannot begin - unless you allow that student’s device.' },
+  { value: 'laptop', title: 'Laptops only', description: 'Laptops and desktop computers. A phone or tablet cannot begin - unless you allow that student’s device.' }
+];
 
 export const MARKS_OPTIONS = [
   { value: 'instant', title: 'On submit', description: 'Each student sees their marks as soon as they submit.' },
@@ -106,6 +144,21 @@ export const MARKS_OPTIONS = [
 
 /** The two switches, and the stored value each combination makes. */
 const MODE_OF = { 'false,false': 'record', 'true,false': 'warn', 'false,true': 'lock', 'true,true': 'warn_lock' };
+
+/** The leaving settings as numbers: the mode, exits and time away allowed, warnings before the lock. */
+function leavingOf(values) {
+  const exits = Number(values.fullscreenExitLimit) || 0;
+  const away = Number(values.fullscreenAbsenceLimitSeconds) || 0;
+  const mode = ['record', 'warn', 'lock', 'warn_lock'].includes(values.violationAction) ? values.violationAction : 'lock';
+  const warnings = mode === 'warn_lock' ? Math.max(1, Number(values.warningsBeforeLock) || 0) : 0;
+  return { mode, exits, away, warnings };
+}
+
+/** What leaving the test does with these settings, in one sentence - said in the Leaving the test (i). */
+export function leavingLine(values) {
+  const { mode, exits, away, warnings } = leavingOf(values);
+  return leavingSummary(mode, exits, away, warnings);
+}
 
 /** One plain sentence: what is allowed, and what happens after. */
 function leavingSummary(mode, exits, away, warnings) {
@@ -126,15 +179,14 @@ function leavingSummary(mode, exits, away, warnings) {
  * combinations are there, and three numbers: exits allowed, total time away
  * allowed, and - with Lock on - warnings before the lock (0 locks straight
  * away). Every exit is recorded whatever is chosen; 0 exits or 0 seconds
- * means that limit is off.
+ * means that limit is off. No label of its own - it sits under the Leaving the
+ * test heading - and what the settings add up to is in that heading's (i)
+ * (leavingLine).
  */
-export function IntegrityFields({ values, onChange, idPrefix, live = false }) {
-  const exits = Number(values.fullscreenExitLimit) || 0;
-  const away = Number(values.fullscreenAbsenceLimitSeconds) || 0;
-  const mode = ['record', 'warn', 'lock', 'warn_lock'].includes(values.violationAction) ? values.violationAction : 'lock';
+export function IntegrityFields({ values, onChange, idPrefix }) {
+  const { mode, exits, warnings } = leavingOf(values);
   const warns = mode === 'warn' || mode === 'warn_lock';
   const locks = mode === 'lock' || mode === 'warn_lock';
-  const warnings = mode === 'warn_lock' ? Math.max(1, Number(values.warningsBeforeLock) || 0) : 0;
   const setMode = (nextWarns, nextLocks) => {
     onChange('violationAction', MODE_OF[`${nextWarns},${nextLocks}`]);
     // Warn and Lock together need at least one warning to give.
@@ -147,14 +199,13 @@ export function IntegrityFields({ values, onChange, idPrefix, live = false }) {
     if (value !== '') onChange('violationAction', count > 0 ? 'warn_lock' : 'lock');
   };
   return (
-    <div className="form-wide leave-settings" role="group" aria-labelledby={`${idPrefix}-violation-label`}>
-      <p className="field-label" id={`${idPrefix}-violation-label`}>When a student leaves the test</p>
+    <div className="form-wide leave-settings" role="group" aria-label="When a student leaves the test">
       <div className="leave-switch-pair pill-switches">
         <SwitchRow checked={warns} onChange={(on) => setMode(on, locks)} title="Warn"/>
         <SwitchRow checked={locks} onChange={(on) => setMode(warns, on)} title="Lock"/>
       </div>
       {/* Both switches off: nothing happens on screen, so there are no limits to set. */}
-      {mode !== 'record' && <div className="leave-limits">
+      {mode !== 'record' && <div className="leave-limits dependent-fields">
         <Stepper id={`${idPrefix}-exits`} label="Exits allowed" unit={exits === 0 ? 'no limit' : 'exits'} value={values.fullscreenExitLimit} min={0} max={20}
           onChange={(value) => onChange('fullscreenExitLimit', value)}/>
         <TimeStepper id={`${idPrefix}-away`} label="Total time away" seconds={values.fullscreenAbsenceLimitSeconds} secondStep={10}
@@ -164,7 +215,6 @@ export function IntegrityFields({ values, onChange, idPrefix, live = false }) {
             onChange={setWarnings}/>
         )}
       </div>}
-      <p className="help">{leavingSummary(mode, exits, away, warnings)}{live ? ' Applies at once.' : ''}</p>
     </div>
   );
 }
@@ -179,8 +229,11 @@ export function TimeStepper({ id, label, seconds, onChange, maxSeconds = 3600, s
   const perUnit = unit === 'min' ? 60 : 1;
   const switchUnit = (next) => {
     setUnit(next);
-    // Minutes are whole: 90 s becomes 2 min, 15 s becomes 1 min.
-    if (next === 'min' && raw > 0 && raw % 60) onChange(Math.min(maxSeconds, Math.max(60, Math.round(raw / 60) * 60)));
+    // The number stays as typed - 30 sec becomes 30 min, never 1 min, and back -
+    // so what is shown is what is set (up to the most allowed). No conversion.
+    if (raw === '') return;
+    const shown = unit === 'min' ? Math.round(raw / 60) : raw;
+    onChange(Math.min(maxSeconds, shown * (next === 'min' ? 60 : 1)));
   };
   return (
     <Stepper
@@ -201,13 +254,30 @@ export function TimeStepper({ id, label, seconds, onChange, maxSeconds = 3600, s
   );
 }
 
-/** A checkbox drawn as a switch on a clickable row. */
-export function SwitchRow({ checked, onChange, title, description }) {
+/**
+ * An on/off setting, drawn as a switch on a clickable row. What it does
+ * (`description`) shows when its title is pointed at, when the switch has
+ * keyboard focus, or on a tap - no icon, nothing under the title. Disabled,
+ * it is shown as it stands, and the row itself takes focus so why it cannot
+ * change can still be read.
+ */
+export function SwitchRow({ checked, onChange, title, description, disabled = false }) {
+  const hover = useHoverHint(description || null);
+  const text = (
+    <span className="switch-row-text">
+      <strong {...hover.anchor} className={description ? 'hover-text' : undefined}>{title}</strong>
+    </span>
+  );
   return (
-    <label className={`toggle-option switch-row${checked ? ' is-on' : ''}`}>
-      <input type="checkbox" role="switch" checked={checked} onChange={(event) => onChange(event.target.checked)}/>
-      <span className="switch" aria-hidden="true"/>
-      <span><strong>{title}</strong>{description && <small>{description}</small>}</span>
-    </label>
+    <>
+      <label {...hover.focus} tabIndex={description && disabled ? 0 : undefined}
+        aria-describedby={description && disabled ? hover.describedBy : undefined}
+        className={`toggle-option switch-row${checked ? ' is-on' : ''}${disabled ? ' is-disabled' : ''}${description ? ' has-hover-hint' : ''}`}>
+        <input type="checkbox" role="switch" name={String(title).toLowerCase().replace(/[^a-z0-9]+/g, '-')} aria-describedby={hover.describedBy} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)}/>
+        <span className="switch" aria-hidden="true"/>
+        {text}
+      </label>
+      {hover.hint}
+    </>
   );
 }

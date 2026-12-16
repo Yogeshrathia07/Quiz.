@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, LogOut, KeyRound, Menu, X } from 'lucide-react';
+import { BarChart3, ChevronDown, ClipboardCheck, ClipboardList, House, KeyRound, LogOut, Menu, School, UserCheck, Users, X } from 'lucide-react';
 import { BRAND } from '../brand.js';
+import { primaryLinkOf } from '../lib/admin-navigation.js';
 
 const initials = (name) => String(name || '?')
   .replace(/^Guest:\s*/, '')
@@ -9,15 +10,6 @@ const initials = (name) => String(name || '?')
   .slice(0, 2)
   .map((part) => part[0].toUpperCase())
   .join('') || '?';
-
-/** Which link the current page belongs to. */
-function activeLink(route) {
-  if (route.admin === 'attendance') return 'attendance';
-  if (route.admin === 'users') return 'users';
-  if (route.page === 'results') return 'results';
-  if (route.test || route.attend) return null;
-  return 'home';
-}
 
 /** Closes a popup on Escape and on a tap outside `ref`. */
 function useDismiss(open, close, ref) {
@@ -48,13 +40,19 @@ export function SiteHeader({ auth, route, go, onChangePassword, onSignOut }) {
   const user = auth?.user || null;
   const isAdmin = user?.role === 'admin' && !user.isGuest;
 
+  // Preparation and live management are separate from evaluation.
   const links = [
-    { id: 'home', url: '/', label: 'Home' },
-    isAdmin && { id: 'attendance', url: '/?admin=attendance', label: 'Attendance' },
-    isAdmin && { id: 'results', url: '/?page=results', label: 'Results' },
-    user?.canManageUsers && { id: 'users', url: '/?admin=users', label: 'Users' }
+    { id: 'home', url: '/', label: 'Home', icon: House },
+    // Every college account - a teacher's classes, or the classes a student is in.
+    user && !user.isGuest && { id: 'classrooms', url: '/?page=classrooms', label: 'Classrooms', icon: School },
+    isAdmin && { id: 'quizzes', url: '/?admin=quizzes', label: 'Quizzes', icon: ClipboardList },
+    isAdmin && { id: 'results', url: '/?admin=results', label: 'Results', icon: BarChart3 },
+    // Work handed in as files: the teacher's assignments, or a student's own.
+    user && !user.isGuest && { id: 'assignments', url: isAdmin ? '/?admin=assignments' : '/?page=assignments', label: 'Assignments', icon: ClipboardCheck },
+    isAdmin && { id: 'attendance', url: '/?admin=attendance', label: 'Attendance', icon: UserCheck },
+    user?.canManageUsers && { id: 'users', url: '/?admin=users', label: 'Users', icon: Users }
   ].filter(Boolean);
-  const active = activeLink(route);
+  const active = primaryLinkOf(route, isAdmin);
   // A guest's password is not theirs to change, and a test page keeps the student on the test.
   const canChangePassword = user && !user.isGuest && !route.test;
 
@@ -70,7 +68,8 @@ export function SiteHeader({ auth, route, go, onChangePassword, onSignOut }) {
   return (
     <header className={`site-header nav-bar${menuOpen ? ' is-menu-open' : ''}`} ref={headerRef}>
       <a className="nav-brand" href="/" onClick={open('/')} aria-label={`${BRAND.name} home`}>
-        <span className="nav-brand-name">{BRAND.wordmark}<span className="nav-brand-dot">.</span></span>
+        <img className="nav-brand-logo" src="/logo.svg" alt="" width="30" height="30"/>
+        <span className="nav-brand-name" translate="no">{BRAND.wordmark}<span className="nav-brand-dot">.</span></span>
         {BRAND.org && <span className="nav-brand-org">{BRAND.org}</span>}
       </a>
 
@@ -78,16 +77,18 @@ export function SiteHeader({ auth, route, go, onChangePassword, onSignOut }) {
         <nav className="nav-links" aria-label="Primary navigation">
           {links.map((link) => (
             <a key={link.id} href={link.url} onClick={open(link.url)} className={active === link.id ? 'is-active' : undefined}
-              aria-current={active === link.id ? 'page' : undefined}>{link.label}</a>
+              aria-current={active === link.id ? 'page' : undefined}><link.icon size={16} strokeWidth={2.2} aria-hidden="true"/>{link.label}</a>
           ))}
         </nav>
       )}
 
       {user && (
         <div className="nav-account" ref={accountRef}>
+          {/* Named by what it shows - the name - and ", account menu" for a screen reader, so the two always agree. */}
           <button className="nav-account-button" type="button" aria-haspopup="menu" aria-expanded={accountOpen} onClick={() => setAccountOpen((value) => !value)}>
             <span className="nav-avatar" aria-hidden="true">{initials(user.name)}</span>
             <span className="nav-account-name">{user.name.replace(/^Guest:\s*/, '')}</span>
+            <span className="sr-only">, account menu</span>
             <ChevronDown className="nav-caret" size={15} strokeWidth={2.5} aria-hidden="true"/>
           </button>
           {accountOpen && (
@@ -116,7 +117,7 @@ export function SiteHeader({ auth, route, go, onChangePassword, onSignOut }) {
           <nav aria-label="Menu">
             {links.map((link) => (
               <a key={link.id} href={link.url} onClick={open(link.url)} className={active === link.id ? 'is-active' : undefined}
-                aria-current={active === link.id ? 'page' : undefined}>{link.label}</a>
+                aria-current={active === link.id ? 'page' : undefined}><link.icon size={19} strokeWidth={2.1} aria-hidden="true"/>{link.label}</a>
             ))}
           </nav>
           <div className="nav-panel-account">

@@ -1,21 +1,46 @@
 import { registrations, studentProfiles, tests } from '../db/index.js';
+import { config } from '../config.js';
 import { PublicTestError } from '../lib/errors.js';
 import { hash, randomId } from '../lib/crypto.js';
+import { cookieIsSecure } from '../lib/security.js';
 import { iso, now } from '../lib/time.js';
 import { cleanText, isSapId, normalizeSapId } from '../domain/test-builder.js';
 import { publicTest, studentResponseData, timeTakenSeconds } from '../domain/presenters.js';
 import { integrityRecord } from '../domain/integrity.js';
+import { approvesOnArrival, waitingMark } from '../domain/admission.js';
 import {
   adminEmail, insertRegistrationUnless, registrationCookie, registrationFor, registrationsOf, requireTest, requireTestForStudent, seatTokenFrom,
-  submittedRegistrationFor, testsForEmail, updateRegistration, updateRegistrationFields
+  submittedRegistrationFor, testsForEmail, updateRegistration, updateRegistrationFields, updateRegistrationsWhere
+, GUEST_SEATS, STUDENT_SEATS
 } from '../data/test-repository.js';
 import {
   GUEST_EMAIL_DOMAIN, hasLiveSession, isGuestAccount, issueSession, normalizeEmail, roleForEmail
 } from '../auth/portal-auth.js';
-import { finalizeAttempt, responsesAvailable, resultSummary } from './attempt-service.js';
+import { WITHHELD_MESSAGE, finalizeAttempt, marksWithheld, preparePaper, responsesAvailable, resultSummary, withheldSummary } from './attempt-service.js';
+import { classStats, standingIn } from './overview-service.js';
+import { paperMarks, paperScore } from '../domain/marks.js';
 import { startIfDue } from './test-lifecycle.js';
+import { classLetsIn } from './classroom-service.js';
 
 const isDuplicateKey = (error) => error?.code === 11000;
+
+/**
+ * A registration as its student sees it. A pending one says when it expires
+ * if nobody approves it (the scheduler's expireStaleRequests takes it then).
+ */
+function studentRegistration(registration, name = registration.fullName) {
+  const minutes = Number(config.pendingRequestMinutes);
+  // Counted from when they asked, or from when they were last seen waiting:
+  // a student still on the page is not a stale request (scheduler.js).
+  const since = Math.max(...[registration.requestedAt, registration.waitingLastAt].filter(Boolean).map((value) => new Date(value).getTime()));
+  const pendingUntil = registration.status === 'pending' && Number.isFinite(minutes) && minutes > 0 && Number.isFinite(since)
+    ? new Date(since + minutes * 60_000)
+    : null;
+  return { name, status: registration.status, requestedAt: iso(registration.requestedAt), expiresAt: iso(pendingUntil) };
+}
+
+/** A seat's kind of account; seats from before `accountType` are told apart by their guest address. */
+const seatKind = (registration) => registration.accountType || (isGuestAccount(registration.collegeEmail) ? 'guest' : 'student');
 
 /** 'student', 'faculty' or 'guest' - who is sitting this test, as the dashboard shows it. */
 export function accountTypeOf(user) {
@@ -89,7 +114,7 @@ async function endGuestRegistration(test, registration) {
 export async function endGuestVisit(email) {
   const address = normalizeEmail(email);
   if (!isGuestAccount(address)) return;
-  const seats = await registrations().find({ collegeEmail: address, exitedAt: null }, { projection: { _id: 0 } }).toArray();
+  const seats = await registrations().find({ collegeEmail: address, exitedAt: null }, { projection: { _id: 0, preparedPaper: 0 } }).toArray();
   for (const { testCode, ...registration } of seats) {
     const test = await tests().findOne({ code: testCode }, { projection: { registrations: 0 } });
     if (test) await endGuestRegistration(test, registration);
@@ -138,6 +163,28 @@ export async function getTest(req, code) {
   let test = await requireTestForStudent(req, code);
   if (await startIfDue(test)) test = await requireTestForStudent(req, code);
   const registration = registrationFor(req, test);
+  // Still pending although the test now lets their kind in by itself: a
+  // request that arrived as the switch was turned on, or read a moment-old
+  // copy of the test. Let in now, at their page's next check, rather than
+  // left waiting for nobody (domain/admission.js).
+  if (registration?.status === 'pending' && !test.isClosed && approvesOnArrival(test, seatKind(registration))) {
+    const decidedAt = now();
+    const letIn = await updateRegistrationsWhere(test.code, { id: registration.id, status: 'pending' }, { $set: { status: 'approved', decidedAt, autoApproved: true } });
+    if (letIn.modifiedCount) Object.assign(registration, { status: 'approved', decidedAt, autoApproved: true });
+  }
+  // Seen waiting on the page: noted at most once a minute (domain/admission.js).
+  const seen = waitingMark(test, registration);
+  if (seen) {
+    await updateRegistration(test.code, registration.id, seen).catch((error) => console.error('Noting a waiting student:', error.message));
+  }
+  // Their paper is made now, while they wait, so that Begin has less to do.
+  // Begin makes it itself if this could not - a question bank still being
+  // written, say: the waiting page never fails over it.
+  if (registration) {
+    await preparePaper(test, registration).catch((error) => {
+      if (!(error instanceof PublicTestError)) console.error('Preparing a paper:', error.message);
+    });
+  }
   return {
     // The countdowns run on the server's clock, not the phone's.
     serverTime: new Date().toISOString(),
@@ -150,7 +197,7 @@ export async function getTest(req, code) {
       isOwner: Boolean(test.ownerEmail) && test.ownerEmail === adminEmail(req)
     },
     registration: registration
-      ? { name: registration.fullName, status: registration.status, requestedAt: iso(registration.requestedAt) }
+      ? studentRegistration(registration)
       : null,
     attemptId: registration?.attempt?.id || null
   };
@@ -185,32 +232,36 @@ export async function registerForTest(req, res, code, raw) {
   }
 
   // Faculty have no SAP ID. A student's is kept on their profile. A guest's is
-  // typed each time and never saved, so it can never lock a student out.
+  // typed each time and never saved. Each is compared only with its own kind
+  // (see GUEST_SEATS): a guest may use a SAP ID a registered student has.
   let sapId = null;
   let taken = { collegeEmail };
   if (accountType === 'student') {
     sapId = await sapIdForStudent(collegeEmail, fullName, raw.sapId);
-    taken = { $or: [{ collegeEmail }, { sapId, exitedAt: null, accountType: { $ne: 'guest' } }] };
+    taken = { $or: [{ collegeEmail }, { sapId, exitedAt: null, ...STUDENT_SEATS }] };
   } else if (accountType === 'guest') {
     sapId = normalizeSapId(raw.sapId);
-    if (await studentProfiles().findOne({ sapId })) {
-      throw new PublicTestError(409, 'This SAP ID belongs to a registered student. Sign in with your college email instead.');
-    }
     await releaseAbandonedGuestSeats(test, sapId);
-    taken = { $or: [{ collegeEmail }, { sapId, exitedAt: null }] };
+    taken = { $or: [{ collegeEmail }, { sapId, exitedAt: null, ...GUEST_SEATS }] };
   }
 
   const token = randomId();
+  const requestedAt = now();
+  // The test may let this kind of account in by itself (domain/admission.js),
+  // and a quiz given to a classroom lets the students in it in, unless the class says not to (domain/classroom.js).
+  const autoApproved = approvesOnArrival(test, accountType)
+    || (accountType === 'student' && Boolean(test.classCode) && await classLetsIn(test.classCode, collegeEmail));
   const registration = {
     id: randomId(18),
     fullName,
     collegeEmail,
     sapId,
     accountType,
-    status: 'pending',
+    status: autoApproved ? 'approved' : 'pending',
     accessTokenHash: hash(token),
-    requestedAt: now(),
-    decidedAt: null,
+    requestedAt,
+    decidedAt: autoApproved ? requestedAt : null,
+    ...(autoApproved ? { autoApproved: true } : {}),
     exitedAt: null,
     locationVerifiedAt: null,
     locationDistanceMeters: null,
@@ -224,7 +275,7 @@ export async function registerForTest(req, res, code, raw) {
   setSeatCookie(res, test.code, registration.id, token);
   return {
     test: publicTest(test),
-    registration: { name: fullName, status: 'pending', requestedAt: iso(registration.requestedAt) },
+    registration: studentRegistration(registration, fullName),
     attemptId: null
   };
 }
@@ -232,7 +283,7 @@ export async function registerForTest(req, res, code, raw) {
 const setSeatCookie = (res, code, id, token) => res.cookie(registrationCookie(code), JSON.stringify({ id, token }), {
   httpOnly: true,
   sameSite: 'lax',
-  secure: process.env.NODE_ENV === 'production',
+  secure: cookieIsSecure(res.req),
   signed: true,
   maxAge: 14 * 24 * 60 * 60 * 1000
 });
@@ -253,7 +304,7 @@ async function moveSeatHere(res, test, registration) {
   setSeatCookie(res, test.code, registration.id, token);
   return {
     test: publicTest(test),
-    registration: { name: registration.fullName, status: registration.status, requestedAt: iso(registration.requestedAt) },
+    registration: studentRegistration(registration),
     attemptId: registration.attempt?.id || null,
     moved: true
   };
@@ -261,20 +312,24 @@ async function moveSeatHere(res, test, registration) {
 
 /**
  * Every test this account has registered for, newest first, with the marks
- * wherever that test's release policy allows them to be shown.
+ * wherever that test's release policy allows them to be shown. A test its
+ * teacher has archived is left out, whatever stage it reached.
  */
 export async function myResults(req) {
   const email = normalizeEmail(req.portalUser?.email);
-  const docs = await testsForEmail(email);
+  const docs = (await testsForEmail(email)).filter((test) => !test.archivedAt);
   return {
     results: docs.flatMap((test) => (test.registrations || []).map((registration) => {
       const attempt = registration.attempt;
-      const summary = attempt?.status === 'submitted' ? resultSummary(test, attempt) : null;
+      // Rejected by the teacher: no marks, whatever the release (attempt-service marksWithheld).
+      const summary = attempt?.status !== 'submitted' ? null : marksWithheld(registration) ? withheldSummary() : resultSummary(test, attempt);
       return {
         code: test.code,
         title: test.title,
         registrationStatus: registration.status,
         attemptStatus: attempt?.status || null,
+        // Ended with no paper begun: missed, not "not started".
+        testClosed: Boolean(test.isClosed),
         startedAt: iso(attempt?.startedAt),
         submittedAt: iso(attempt?.submittedAt),
         timeTakenSeconds: timeTakenSeconds(attempt),
@@ -282,9 +337,13 @@ export async function myResults(req) {
         totalQuestions: attempt?.questions?.length || 0,
         released: Boolean(summary?.released),
         score: summary?.released ? summary.score : null,
+        // Out of the paper's full marks, which can differ from its number of questions.
+        totalMarks: summary?.released ? summary.totalMarks : null,
+        pendingMarks: summary?.released ? summary.pendingMarks || 0 : 0,
         message: summary && !summary.released ? summary.message : '',
         // Why the marks are not shown yet: 'admin' (waiting for release),
-        // 'after_quiz' (shown when the test ends) or 'manual' (being marked).
+        // 'after_quiz' (shown when the test ends), 'manual' (being marked) or
+        // 'rejected' (the teacher rejected their registration: not shown at all).
         waitingFor: summary && !summary.released ? summary.releaseMode : null,
         pendingManual: summary?.pendingManual || 0,
         canDownload: Boolean(summary?.canDownload)
@@ -298,11 +357,54 @@ export async function myResults(req) {
  * Built fresh on each request, so a sheet downloaded while short answers were
  * still unmarked shows their marks when downloaded again.
  */
-export async function myResponseData(req, code) {
+/** Their own handed-in paper, once the test is closed and its marks released. */
+async function myReleasedPaper(req, code) {
   const found = await submittedRegistrationFor(normalizeEmail(req.portalUser?.email), code);
   if (!found) throw new PublicTestError(404, 'You have no submitted attempt for this test.');
+  if (marksWithheld(found.registration)) throw new PublicTestError(403, WITHHELD_MESSAGE, 'REJECTED');
   if (!responsesAvailable(found.test, found.registration.attempt)) {
     throw new PublicTestError(403, 'Your responses can be downloaded once the test is closed and results are released.');
   }
+  return found;
+}
+
+export async function myResponseData(req, code) {
+  const found = await myReleasedPaper(req, code);
   return studentResponseData(found.test, found.registration);
+}
+
+/**
+ * The same paper to read on the page rather than download: each question with
+ * their answer, the key and the mark - under the same rule as the download
+ * (the test closed and its marks released), and nothing else of the record.
+ */
+export async function myResponseView(req, code) {
+  const { test, registration } = await myReleasedPaper(req, code);
+  const data = studentResponseData(test, registration);
+  // How the class did, beside their own paper - only now, with the test closed
+  // and the marks out (myReleasedPaper): numbers, never another student's name.
+  const attempt = registration.attempt;
+  const worth = paperMarks(test, attempt);
+  const stats = await classStats(test).catch(() => null);
+  return {
+    test: { code: data.test.code, title: data.test.title },
+    summary: data.summary,
+    comparison: stats && stats.papers > 1 ? standingIn(stats, worth ? (paperScore(attempt) / worth) * 100 : 0, timeTakenSeconds(attempt)) : null,
+    answers: data.answers.map((answer) => ({
+      // How many of the class got this question fully right.
+      classPercentRight: stats?.questions.get(answer.questionId) ?? null,
+      questionNumber: answer.questionNumber,
+      type: answer.type,
+      prompt: answer.prompt,
+      image: answer.image,
+      selectedAnswer: answer.selectedAnswer,
+      correctAnswer: answer.correctAnswer,
+      answered: answer.answered,
+      marks: answer.marks,
+      maxMarks: answer.maxMarks,
+      isCorrect: answer.isCorrect,
+      partial: answer.partial,
+      manualGrading: answer.manualGrading
+    }))
+  };
 }

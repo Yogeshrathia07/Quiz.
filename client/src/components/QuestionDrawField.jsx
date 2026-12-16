@@ -6,16 +6,18 @@ const DRAW_OPTIONS = [
   { value: 'random', title: 'Fully random', description: 'An independent random pick for each student; some overlap happens by chance.' }
 ];
 
-/** How each student's questions are picked from a bank bigger than one paper. */
+/**
+ * How each student's questions are picked from a bank bigger than one paper -
+ * shown only then. What each way does, and what it gives with this bank, is in
+ * its (i).
+ */
 export function QuestionDrawField({ value, onChange, pool, mix, idPrefix }) {
   const summary = drawSummary(pool, mix, value);
-  if (!summary) {
-    return <p className="help form-wide">Every student gets the same questions. Add more to the bank to give students different papers.</p>;
-  }
+  if (!summary) return null;
   return (
     <div className="form-wide">
-      <ChoiceCards label="How questions are picked" idPrefix={`${idPrefix}-draw`} value={value} onChange={onChange} options={DRAW_OPTIONS}/>
-      <p className="help draw-summary">With this bank, {summary}</p>
+      <ChoiceCards label="How questions are picked" idPrefix={`${idPrefix}-draw`} value={value} onChange={onChange} options={DRAW_OPTIONS}
+        more={`With this bank, ${summary}`}/>
     </div>
   );
 }

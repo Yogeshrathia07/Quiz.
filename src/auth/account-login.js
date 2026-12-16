@@ -4,8 +4,10 @@ import { config } from '../config.js';
 import { accounts, blockedEmails, otpCodes, otpSends } from '../db/index.js';
 import { PublicTestError } from '../lib/errors.js';
 import { hmac } from '../lib/crypto.js';
+import { createLimiter, waitWords } from '../lib/security.js';
 import { now } from '../lib/time.js';
 import { sendMail } from '../lib/mailer.js';
+import { resultMailsToday } from '../data/mail-allowance.js';
 import { cleanText } from '../domain/test-builder.js';
 import { issueSession, normalizeEmail, revokeSessionsFor, roleForEmail } from './portal-auth.js';
 
@@ -21,6 +23,10 @@ const PURPOSES = ['signup', 'reset'];
 const EARLIER_CODES_KEPT = 3;
 const MAX_FAILED_LOGINS = 5;
 const LOGIN_LOCK_MINUTES = 15;
+// Wrong passwords from one network, across every account. A whole class signs
+// in from one campus address, so this is generous - it stops a script trying
+// password after password across the college, not a class mistyping.
+const failedFromNetwork = createLimiter({ windowMs: 15 * 60_000, max: 100 });
 const minutesFromNow = (minutes) => new Date(Date.now() + minutes * 60_000);
 const hoursAgo = (hours) => new Date(Date.now() - hours * 60 * 60 * 1000);
 const codeHash = (email, purpose, code) => hmac(`${email}:${purpose}:${code}`, config.sessionSecret);
@@ -31,6 +37,10 @@ async function hashPassword(password) {
   const derived = await scrypt(password, salt, 64);
   return `scrypt$${salt.toString('base64')}$${derived.toString('base64')}`;
 }
+
+/** Compared against when there is no account, so "no such account" takes as long as a wrong password. */
+let decoyHash = null;
+const decoy = async () => { decoyHash ||= await hashPassword(crypto.randomBytes(18).toString('base64url')); return decoyHash; };
 
 async function passwordMatches(password, stored) {
   const [scheme, salt, expected] = String(stored || '').split('$');
@@ -91,11 +101,14 @@ async function enforceSendLimits(email, ip) {
     const waitSeconds = Math.ceil(config.otp.resendSeconds - (Date.now() - new Date(latest.sentAt).getTime()) / 1000);
     if (waitSeconds > 0) throw new PublicTestError(429, `A code was just sent. You can ask for another in ${waitSeconds} seconds.`);
   }
-  const [perEmail, perIp, total] = await Promise.all([
+  // The day's total counts results emails too: they share the day's allowance (data/mail-allowance.js).
+  const [perEmail, perIp, codes, results] = await Promise.all([
     otpSends().countDocuments({ email, createdAt: { $gt: hoursAgo(24) } }),
     otpSends().countDocuments({ ip, createdAt: { $gt: hoursAgo(1) } }),
-    otpSends().countDocuments({ createdAt: { $gt: hoursAgo(24) } })
+    otpSends().countDocuments({ createdAt: { $gt: hoursAgo(24) } }),
+    resultMailsToday()
   ]);
+  const total = codes + results;
   if (perEmail >= config.otp.perEmailPerDay) throw new PublicTestError(429, 'Too many codes were requested for this email today. Try again tomorrow.');
   if (perIp >= config.otp.perIpPerHour) throw new PublicTestError(429, 'Too many codes were requested from this network. Try again in a little while.');
   if (total >= config.otp.dailyLimit) throw new PublicTestError(503, 'The portal has reached its email limit for today. Ask your faculty for help.');
@@ -158,8 +171,11 @@ export async function requestCode(req, raw = {}) {
   return { sent: true, email, purpose, expiresInSeconds: config.otp.minutesValid * 60, resendInSeconds: config.otp.resendSeconds };
 }
 
-/** Checks and spends a code. Throws unless it is right, fresh, and for `purpose`. */
-async function useCode(email, purpose, rawCode) {
+/**
+ * Checks a code, counting the try. Throws unless it is right, fresh, and for
+ * `purpose`; a wrong one uses up one of its attempts.
+ */
+async function matchCode(email, purpose, rawCode) {
   const code = String(rawCode ?? '').replace(/\s/g, '');
   if (!/^\d{6}$/.test(code)) throw new PublicTestError(400, 'Enter the 6-digit code from the email.');
   // Count the attempt before comparing, in one atomic step, so parallel
@@ -181,7 +197,29 @@ async function useCode(email, purpose, rawCode) {
       ? `That code is not right. ${left} attempt${left === 1 ? '' : 's'} left.`
       : 'That code is not right. Ask for a new code.');
   }
+  return pending;
+}
+
+/** Checks and spends a code - the last step, which creates the account or sets the password. */
+async function useCode(email, purpose, rawCode) {
+  await matchCode(email, purpose, rawCode);
   await otpCodes().deleteOne({ _id: email });
+}
+
+/**
+ * The form's middle step: the code is right, so the page goes on to ask for
+ * the password - and the code is kept for that last step. Its tries start
+ * again (it was right), and it lasts a while longer, so choosing a password
+ * never runs it out.
+ */
+export async function checkCode(req, raw = {}) {
+  const { email } = allowedEmail(raw.email);
+  await refuseIfBlocked(email);
+  const purpose = PURPOSES.includes(raw.purpose) ? raw.purpose : null;
+  if (!purpose) throw new PublicTestError(400, 'Invalid request.');
+  await matchCode(email, purpose, raw.code);
+  await otpCodes().updateOne({ _id: email, purpose }, { $set: { attempts: 0, expiresAt: minutesFromNow(config.otp.minutesValid) } });
+  return { ok: true, email, purpose };
 }
 
 /* --------------------------------------------------- sign up, reset, login */
@@ -256,6 +294,10 @@ export async function logIn(req, res, raw = {}) {
   const { email, role } = allowedEmail(raw.email);
   const password = String(raw.password ?? '');
   if (!password) throw new PublicTestError(400, 'Enter your password.');
+  if (password.length > 128) throw new PublicTestError(401, 'Wrong email or password.');
+  const network = String(req.ip || '');
+  const wait = failedFromNetwork.waitFor(network);
+  if (wait) throw new PublicTestError(429, `Too many wrong passwords from this network. Try again in ${waitWords(wait)}, or use "Forgot password".`);
   await refuseIfBlocked(email);
   const account = await accounts().findOne({ _id: email });
   if (account?.lockedUntil && new Date(account.lockedUntil) > new Date()) {
@@ -265,12 +307,15 @@ export async function logIn(req, res, raw = {}) {
   if (account && !account.passwordHash) {
     throw new PublicTestError(400, 'This account has no password yet. Use "Forgot password" to set one, or sign in with Microsoft.');
   }
-  if (!account || !(await passwordMatches(password, account.passwordHash))) {
+  if (!account || !(await passwordMatches(password, account ? account.passwordHash : await decoy()))) {
+    failedFromNetwork.hit(network);
     if (account) {
-      const failed = (account.failedLogins || 0) + 1;
-      await accounts().updateOne({ _id: email }, { $set: failed >= MAX_FAILED_LOGINS
-        ? { failedLogins: 0, lockedUntil: minutesFromNow(LOGIN_LOCK_MINUTES) }
-        : { failedLogins: failed } });
+      // Counted in one atomic step, so guesses sent all at once cannot each
+      // read the same count and slip past the limit together.
+      const counted = await accounts().findOneAndUpdate({ _id: email }, { $inc: { failedLogins: 1 } }, { returnDocument: 'after', projection: { failedLogins: 1 } });
+      if ((counted?.failedLogins || 0) >= MAX_FAILED_LOGINS) {
+        await accounts().updateOne({ _id: email }, { $set: { failedLogins: 0, lockedUntil: minutesFromNow(LOGIN_LOCK_MINUTES) } });
+      }
     }
     throw new PublicTestError(401, 'Wrong email or password.');
   }

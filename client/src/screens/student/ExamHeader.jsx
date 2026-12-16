@@ -2,14 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { leavingStatus, leavingWarningState } from './leaving-rules.js';
 import { countdown } from '../../lib/format.js';
 import { useCountdown } from '../../lib/useCountdown.js';
+import { serverNow } from '../../lib/server-clock.js';
 
 const WARNINGS = [[300, '5 minutes left', 'Your test is submitted automatically when time runs out.'], [60, '1 minute left', 'Finish your last answer.']];
 
-/** "8h 21m" past an hour, "21:07" below it - seconds only matter near the end. */
-const readable = (seconds) => {
-  const value = Math.max(0, Math.ceil(seconds));
-  if (value < 3600) return countdown(value);
-  return `${Math.floor(value / 3600)}h ${Math.floor((value % 3600) / 60)}m`;
+/**
+ * How urgent a timer looks - blue, then orange, then red - by the less pressing of two measures: the share of its
+ * time left (under half orange, under a fifth red), and the seconds left against its own marks (`low`,
+ * `critical`). So a short question starts blue and turns orange, then red, as it runs - not red from the start -
+ * and an hour's test does not turn orange at half time.
+ */
+const STAGES = ['', 'is-low', 'is-critical'];
+const stageOf = (left, { total, low, critical }) => {
+  const bySeconds = left <= critical ? 2 : left <= low ? 1 : 0;
+  if (!(total > 0)) return STAGES[bySeconds];
+  const share = left / total;
+  return STAGES[Math.min(bySeconds, share <= 0.2 ? 2 : share <= 0.5 ? 1 : 0)];
 };
 
 /**
@@ -35,13 +43,13 @@ function useDeadline(deadlineAt, serverTime, onExpire) {
  * at, or null while they run.
  */
 function useQuestionPause(strict, serverTime, away) {
-  const offset = useRef(0);
+  const fallback = useRef(0);
   const [heldAt, setHeldAt] = useState(null);
   const serverPaused = Boolean(strict?.questionPaused);
-  useEffect(() => { if (serverTime) offset.current = Date.parse(serverTime) - Date.now(); }, [serverTime]);
+  useEffect(() => { if (serverTime) fallback.current = Date.parse(serverTime) - Date.now(); }, [serverTime]);
   // Leaving: stop here and now, before the server has heard.
   useEffect(() => {
-    if (away) setHeldAt((current) => current ?? Date.now() + offset.current);
+    if (away) setHeldAt((current) => current ?? serverNow(fallback.current));
   }, [away]);
   // Each view from the server: stopped there too, or running again - but
   // never while this page is still away.
@@ -50,6 +58,31 @@ function useQuestionPause(strict, serverTime, away) {
     else if (!away) setHeldAt(null);
   }, [serverTime, serverPaused]); // eslint-disable-line react-hooks/exhaustive-deps
   return strict ? heldAt : null;
+}
+
+/**
+ * The test server out of reach (AttemptScreen's ServerOfflineGate): every clock
+ * held still from the moment the page noticed - the test paused for everyone,
+ * the server giving the time back. Held on until a view from the server has
+ * come since (it carries the given-back time), or a moment after it answered
+ * if nothing changed. Returns the moment (on the server's clock) they are held
+ * at, or null.
+ */
+function useServerHold(down, serverTime) {
+  const [heldAt, setHeldAt] = useState(null);
+  const heldView = useRef(null);
+  useEffect(() => {
+    if (!down) return;
+    setHeldAt((current) => current ?? serverNow());
+    heldView.current = serverTime;
+  }, [down]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (down || heldAt === null) return undefined;
+    if (serverTime !== heldView.current) { setHeldAt(null); return undefined; }
+    const timer = window.setTimeout(() => setHeldAt(null), 2_500);
+    return () => window.clearTimeout(timer);
+  }, [down, serverTime, heldAt]);
+  return heldAt;
 }
 
 /**
@@ -126,20 +159,30 @@ function IntegrityBadge({ attempt }) {
  * this question's under strict timing, else the test's - with a bar that
  * drains as it runs out, and one quiet line with the rest.
  */
-export function ExamHeader({ attempt, strict, away = false, answeredCount, totalCount, onTestExpire, onQuestionExpire, onWarn }) {
+export function ExamHeader({ attempt, strict, away = false, serverDown = false, waitingForPicture = false, answeredCount, totalCount, onTestExpire, onQuestionExpire, onWarn }) {
   const serverTime = attempt.serverTime;
-  const test = useDeadline(attempt.untimed ? null : attempt.deadlineAt, serverTime, onTestExpire);
+  // A picture still on its way: the clock waiting for it has not started, so it shows its full time.
+  const holdQuestion = waitingForPicture && Boolean(strict?.shownPending);
+  const holdPaper = waitingForPicture && Boolean(attempt.clockPending);
+  // The test server out of reach: every clock held where it was (useServerHold).
+  const downAt = useServerHold(serverDown, serverTime);
+  const test = useDeadline(attempt.untimed || holdPaper || downAt !== null ? null : attempt.deadlineAt, serverTime, onTestExpire);
   // The question's (and, untimed, the paper's) clock, held still while away.
   // Held, it has no deadline to run out at - only the time it had left.
-  const heldAt = useQuestionPause(strict, serverTime, away);
+  const awayAt = useQuestionPause(strict, serverTime, away);
+  const heldAt = downAt ?? awayAt;
   const questionEndsAt = strict?.questionEndsAt || null;
   const paperEndsAt = strict && attempt.untimed ? strict.paperEndsAt : null;
-  const running = useDeadline(heldAt === null ? questionEndsAt : null, serverTime, onQuestionExpire);
+  const running = useDeadline(heldAt === null && !holdQuestion ? questionEndsAt : null, serverTime, onQuestionExpire);
   const paperRunning = useDeadline(heldAt === null ? paperEndsAt : null, serverTime, null);
   const held = (endsAt) => (endsAt ? { secondsLeft: (Date.parse(endsAt) - heldAt) / 1000, known: true, isOver: false } : running);
   const question = heldAt === null ? running : held(questionEndsAt);
   const paper = heldAt === null ? paperRunning : (paperEndsAt ? held(paperEndsAt) : paperRunning);
-  const testOver = attempt.timeOver || test.isOver;
+  // The test's own clock as shown: held where it was while the server is out of reach.
+  const testShown = downAt !== null && attempt.deadlineAt && !attempt.untimed
+    ? { secondsLeft: (Date.parse(attempt.deadlineAt) - downAt) / 1000, known: true, isOver: false }
+    : test;
+  const testOver = attempt.timeOver || testShown.isOver;
 
   // The 5- and 1-minute warnings for the test, once each, never for a mark already behind us.
   const warned = useRef(null);
@@ -151,34 +194,40 @@ export function ExamHeader({ attempt, strict, away = false, answeredCount, total
     }
   }, [test.known, test.secondsLeft, onWarn]);
 
-  // The main timer.
-  let primary;
-  if (strict) {
-    primary = strict.questionEndsAt
-      ? { label: 'This question', left: question.known ? question.secondsLeft : null, total: strict.questionSeconds, low: 30, critical: 10, short: true }
-      : { label: 'This question', text: 'No timer' };
+  // The main timer: this question's when it has one, else the test's (or the
+  // student's own). With no clock at all there is no timer to show.
+  const questionTimed = Boolean(strict?.questionEndsAt);
+  let primary = null;
+  if (questionTimed && holdQuestion) {
+    // What it has left: all of it, unless the student went back to it.
+    primary = { label: 'Starts when the picture loads', left: strict.questionLeftSeconds ?? strict.questionSeconds, total: strict.questionSeconds, low: 0, critical: 0 };
+  } else if (questionTimed) {
+    primary = { label: 'This question', left: question.known ? question.secondsLeft : null, total: strict.questionSeconds, low: 30, critical: 10 };
+  } else if (!attempt.untimed && holdPaper) {
+    const minutes = Number(attempt.durationMinutes) || 0;
+    primary = { label: 'Your time starts when the pictures load', left: minutes ? minutes * 60 : null, total: minutes * 60, low: 0, critical: 0 };
   } else if (!attempt.untimed) {
     const windowSeconds = (Date.parse(attempt.deadlineAt) - Date.parse(attempt.startedAt)) / 1000;
-    primary = testOver ? { label: 'Time left', text: 'Time over', tone: 'is-critical' }
-      : { label: 'Time left', left: test.known ? test.secondsLeft : null, total: windowSeconds, low: 300, critical: 60 };
-  } else {
-    primary = { label: 'Time', text: 'No end time' };
+    const label = attempt.ownTime ? 'Your time left' : 'Time left';
+    primary = testOver ? { label, text: 'Time over', tone: 'is-critical' }
+      : { label, left: testShown.known ? testShown.secondsLeft : null, total: windowSeconds, low: 300, critical: 60 };
   }
-  const left = primary.left === null || primary.left === undefined ? null : Math.max(0, primary.left);
-  const tone = primary.tone || (left === null ? '' : left <= primary.critical ? 'is-critical' : left <= primary.low ? 'is-low' : '');
-  const value = primary.text || (left === null ? '—' : primary.short ? countdown(left) : readable(left));
+  const left = primary?.left === null || primary?.left === undefined ? null : Math.max(0, primary.left);
+  const tone = primary?.tone || (left === null ? '' : stageOf(left, primary));
+  const value = primary?.text || (left === null ? '—' : countdown(left));
   const fraction = left !== null && primary.total > 0 ? Math.min(1, left / primary.total) : null;
 
-  // The quiet line: the test's time (under strict timing), then progress.
+  // The quiet line: the test's time when the main timer is the question's, then progress.
   const parts = [];
   if (strict) {
-    if (!attempt.untimed) {
+    if (!attempt.untimed && questionTimed) {
+      // The main timer is the question's: the test's time remaining, under it.
       parts.push(testOver
-        ? { text: 'Test time is over', urgent: true }
-        : { text: `Test ends in ${test.known ? readable(test.secondsLeft) : '—'}`, urgent: test.known && test.secondsLeft <= 300 });
-    } else if (strict.paperEndsAt || strict.laterSeconds) {
+        ? { text: attempt.ownTime ? 'Your time is over' : 'Test time is over', urgent: true }
+        : { text: `${attempt.ownTime ? 'Your time left' : 'Test time left'} ${testShown.known ? countdown(testShown.secondsLeft) : '—'}`, urgent: testShown.known && testShown.secondsLeft <= 300 });
+    } else if (attempt.untimed && (strict.paperEndsAt || strict.laterSeconds)) {
       const paperLeft = strict.paperEndsAt ? (paper.known ? paper.secondsLeft : null) : strict.laterSeconds;
-      parts.push({ text: `Paper left ${paperLeft === null ? '—' : readable(paperLeft)}${strict.untimedLeft ? '+' : ''}` });
+      parts.push({ text: `Paper left ${paperLeft === null ? '—' : countdown(paperLeft)}${strict.untimedLeft ? '+' : ''}` });
     }
     parts.push({ text: `Question ${strict.index + 1} of ${strict.total}` });
   } else {
@@ -191,15 +240,17 @@ export function ExamHeader({ attempt, strict, away = false, answeredCount, total
         <h1 className="exam-heading">{attempt.title}</h1>
         <IntegrityBadge attempt={attempt}/>
       </div>
-      <div className={`exam-timer-card ${tone}`} role="timer" aria-live="off" aria-label={`${primary.label}: ${value}`}>
-        <div className="exam-timer-row">
-          <span className="exam-timer-label">{primary.label}</span>
-          <strong className="exam-timer-value">{value}</strong>
+      {primary && (
+        <div className={`exam-timer-card ${tone}`} role="timer" aria-live="off" aria-label={`${primary.label}: ${value}`}>
+          <div className="exam-timer-row">
+            <span className="exam-timer-label">{primary.label}</span>
+            <strong className="exam-timer-value">{value}</strong>
+          </div>
+          {fraction !== null && (
+            <div className="exam-timer-bar" aria-hidden="true"><span style={{ width: `${fraction * 100}%` }}/></div>
+          )}
         </div>
-        {fraction !== null && (
-          <div className="exam-timer-bar" aria-hidden="true"><span style={{ width: `${fraction * 100}%` }}/></div>
-        )}
-      </div>
+      )}
       <p className="exam-sub">
         {parts.map((part, index) => (
           <span key={index} className={part.urgent ? 'is-urgent' : ''}>{index > 0 && <span className="exam-sub-dot" aria-hidden="true">·</span>}{part.text}</span>

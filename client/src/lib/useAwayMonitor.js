@@ -56,6 +56,29 @@ export function withoutAwayCheck(run) {
 }
 
 /**
+ * A file-upload question opens the device's own file picker (or camera app),
+ * which hides the page and may drop it out of fullscreen. That is not
+ * leaving the test - for at most `ms`. Call the function this returns when
+ * the picker is done (a file chosen, or none); still away then, the paper
+ * asks the student back without counting it (fullscreen comes back with a
+ * tap). Still away when `ms` runs out: counted, from then.
+ */
+let pickerUntil = 0;
+let onPickerEnd = null;
+export function openFilePicker(ms) {
+  pickerUntil = Date.now() + ms;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const inTime = Date.now() < pickerUntil;
+    pickerUntil = 0;
+    // The page's own focus and size settle a moment after the picker goes.
+    if (inTime) window.setTimeout(() => onPickerEnd?.(), 300);
+  };
+}
+
+/**
  * The student just pressed Begin on this page. The paper may open before the
  * browser has granted fullscreen (or a location prompt took it away); that
  * is not leaving the test, so it is asked for again without being counted.
@@ -78,6 +101,15 @@ const BEGIN_GRACE_MS = 30_000;
  * moment it was lost, so the time away is all there.
  */
 export const BLUR_GRACE_MS = 1_000;
+
+/**
+ * Typing an answer: a text box has the keyboard. Also just after one lost it -
+ * the page can drop the box's focus a moment before it is put away.
+ */
+const TEXT_INPUTS = new Set(['text', 'search', 'email', 'number', 'tel', 'url']);
+const isTextBox = (element) => Boolean(element && !element.readOnly
+  && (element.tagName === 'TEXTAREA' || (element.tagName === 'INPUT' && TEXT_INPUTS.has(element.type))));
+const TYPING_AFTERGLOW_MS = 1_500;
 
 /**
  * Notices when a student leaves the test, by any route a phone or a laptop
@@ -113,6 +145,10 @@ export function useAwayMonitor({ enabled, enforceFullscreen, serverAway, onLeave
   serverAwayRef.current = serverAway;
   // A departure the server never heard about has no return to report either.
   const silent = useRef(false);
+  // Whether the current departure began while typing an answer.
+  const typingLeave = useRef(false);
+  // When a text box last lost the keyboard.
+  const lastTyped = useRef(0);
   // "Look again now" for the gate's button - see the return below.
   const recheckRef = useRef(() => null);
 
@@ -129,7 +165,21 @@ export function useAwayMonitor({ enabled, enforceFullscreen, serverAway, onLeave
       return !document.hidden && !blurred.current && !isSplitScreen() && (!mustBeFullscreen || inFullscreen());
     };
 
-    const leave = (detail, { report = true, counted = true, since = Date.now() } = {}) => {
+    // On an iPhone a keyboard's own button (voice typing on Gboard or SwiftKey,
+    // its settings) opens that keyboard's app and puts this page away, just
+    // like switching apps. Said with the departure, so the server can make
+    // it only a note if the student is back within moments. A page closing or
+    // reloading is never that.
+    const typingNow = () => isTextBox(document.activeElement) || Date.now() - lastTyped.current < TYPING_AFTERGLOW_MS;
+    let pickerTimer = null;
+    const leave = (detail, { report = true, counted = true, since = Date.now(), typing = false } = {}) => {
+      // The file picker is open (openFilePicker): not leaving - unless it is still away when its time runs out.
+      if (counted && Date.now() < pickerUntil) {
+        window.clearTimeout(pickerTimer);
+        const until = pickerUntil;
+        pickerTimer = window.setTimeout(() => { if (!present()) leave(detail, { report, since: until, typing }); }, until - Date.now() + 50);
+        return;
+      }
       if (awaySince.current) {
         if (!silent.current || !counted) return;
         // Really leaving while fullscreen was still being asked for: that one counts.
@@ -143,24 +193,27 @@ export function useAwayMonitor({ enabled, enforceFullscreen, serverAway, onLeave
       awaySince.current = since;
       reason.current = detail;
       silent.current = !counted;
+      typingLeave.current = typing;
       setAway(true);
       setAwayReason(detail);
-      if (report && counted) leaveRef.current(detail);
+      if (report && counted) leaveRef.current(detail, { typing });
     };
     const settle = () => {
       if (!awaySince.current || !present()) return;
       const durationMs = Date.now() - awaySince.current;
       const detail = reason.current;
       const wasCounted = !silent.current;
+      const typing = typingLeave.current;
       awaySince.current = null;
       reason.current = null;
       silent.current = false;
+      typingLeave.current = false;
       setAway(false);
       setAwayReason(null);
-      if (wasCounted) returnRef.current(durationMs, detail);
+      if (wasCounted) returnRef.current(durationMs, detail, { typing });
     };
 
-    const onVisibility = () => (document.hidden ? leave('tab_switch') : settle());
+    const onVisibility = () => (document.hidden ? leave('tab_switch', { typing: typingNow() }) : settle());
     const onFullscreen = () => {
       if (!inFullscreen()) return mustBeFullscreen && leave('fullscreen');
       settle();
@@ -188,22 +241,30 @@ export function useAwayMonitor({ enabled, enforceFullscreen, serverAway, onLeave
       blurred.current = false;
       settle();
     };
+    // Back from the file picker in time: anything still keeping them away (fullscreen, mostly) is asked for again, not counted.
+    onPickerEnd = () => {
+      window.clearTimeout(pickerTimer);
+      if (present()) { settle(); return; }
+      leave(document.hidden ? 'tab_switch' : isSplitScreen() ? 'split_screen' : mustBeFullscreen && !inFullscreen() ? 'not_fullscreen' : 'focus_lost', { counted: false });
+    };
     const onBlur = () => {
-      if (pausedDepth > 0 || document.hidden) return;
+      if (pausedDepth > 0 || document.hidden || Date.now() < pickerUntil) return;
       blurred.current = true;
       const since = Date.now();
+      const typing = typingNow();
       window.clearTimeout(blurTimer);
       blurTimer = window.setTimeout(() => {
         // Back already (some phones skip the focus event): nothing happened -
         // and if that blink held up a return (fullscreen coming back, say),
         // the return is settled now rather than left waiting for a tap.
         if (!blurred.current || document.hasFocus()) { blurred.current = false; settle(); return; }
-        leave('focus_lost', { since });
+        leave('focus_lost', { since, typing });
       }, BLUR_GRACE_MS);
     };
     const onFocus = () => { window.clearTimeout(blurTimer); blurred.current = false; settle(); };
     // Safari on iOS often skips visibilitychange when the app is swiped away.
     const onPageHide = () => leave('tab_switch');
+    const onTextBoxLeft = (event) => { if (isTextBox(event.target)) lastTyped.current = Date.now(); };
     // Entering or leaving split screen changes the window's size - but so,
     // for a moment, do the phone keyboard closing, turning the phone and
     // going fullscreen. Only a size that holds is judged a split.
@@ -249,10 +310,14 @@ export function useAwayMonitor({ enabled, enforceFullscreen, serverAway, onLeave
     document.addEventListener('pointerdown', onTap, true);
     // A text field losing focus is when a keyboard-shrunk window is judged again.
     document.addEventListener('focusout', onResize);
+    document.addEventListener('focusout', onTextBoxLeft);
 
     return () => {
+      document.removeEventListener('focusout', onTextBoxLeft);
       window.clearTimeout(splitTimer);
       window.clearTimeout(blurTimer);
+      window.clearTimeout(pickerTimer);
+      onPickerEnd = null;
       recheckRef.current = () => null;
       window.removeEventListener('resize', onResize);
       document.removeEventListener('pointerdown', onTap, true);
@@ -276,9 +341,10 @@ export function useAwayMonitor({ enabled, enforceFullscreen, serverAway, onLeave
 /**
  * A web page cannot stop a screenshot - the operating system takes it - so
  * this does what a page can: notice the usual keys (Print Screen, Win+Shift+S,
- * Cmd+Shift+3/4/5), report them, wipe what Print Screen put on the clipboard,
- * and hide the paper for a moment. Printing is refused outright. On phones the
- * screenshot buttons never reach the page at all, so nothing can stop them.
+ * Cmd+Shift+3/4/5), wipe what Print Screen put on the clipboard, and hide the
+ * paper for a moment. They are not reported: a phone's screenshot buttons and
+ * most shortcuts never reach the page, so a count would only mislead (see
+ * RETIRED_FLAGS in src/domain/integrity.js). Printing is refused outright.
  */
 const isScreenshotKey = (event) => event.key === 'PrintScreen'
   || (event.shiftKey && (event.metaKey || event.getModifierState?.('OS')) && ['s', 'S', '3', '4', '5'].includes(event.key));
@@ -306,7 +372,7 @@ export function useClipboardGuard({ enabled, onFlag, onScreenshot }) {
       shotRef.current?.('capture');
       // Print Screen on Windows copies the screen: overwrite it where allowed.
       navigator.clipboard?.writeText?.('').catch(() => {});
-      flag('screenshot')(event);
+      event.preventDefault();
     };
     // Every PC and Mac screenshot shortcut starts with the Windows / Cmd key,
     // so the paper is hidden the moment it goes down - before the shortcut is
@@ -355,10 +421,6 @@ export function useClipboardGuard({ enabled, onFlag, onScreenshot }) {
  * page. Leaving fullscreen then means holding Esc, which counts as leaving.
  */
 const TYPING_KEYS = new Set(['Backspace', 'Delete', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Shift', 'CapsLock']);
-export const isDevToolsKey = (event) => event.key === 'F12'
-  || ((event.ctrlKey || event.metaKey) && event.shiftKey && ['i', 'I', 'j', 'J', 'c', 'C'].includes(event.key))
-  || ((event.ctrlKey || event.metaKey) && event.altKey && ['i', 'I', 'j', 'J'].includes(event.key))
-  || ((event.ctrlKey || event.metaKey) && ['u', 'U'].includes(event.key));
 
 // A phone keyboard (Gboard, Samsung) reports every key as "Unidentified",
 // key code 229, and a desktop IME as "Process" while it composes a word.
@@ -374,20 +436,17 @@ export function typingAllowed(event) {
   return event.key.length === 1 || TYPING_KEYS.has(event.key) || isComposingKey(event);
 }
 
-export function useKeyboardLockdown({ enabled, onFlag }) {
-  const flagRef = useRef(onFlag);
-  const lastFlag = useRef(0);
-  flagRef.current = onFlag;
-
+/**
+ * Developer-tools shortcuts are swallowed with every other key, and not
+ * reported: the browser's menu opens them unseen, so a count would mislead
+ * (see RETIRED_FLAGS in src/domain/integrity.js).
+ */
+export function useKeyboardLockdown({ enabled }) {
   useEffect(() => {
     if (!enabled) return undefined;
     const onKey = (event) => {
       if (typingAllowed(event)) return;
       event.preventDefault();
-      if (event.type === 'keydown' && isDevToolsKey(event) && Date.now() - lastFlag.current > 5_000) {
-        lastFlag.current = Date.now();
-        flagRef.current('devtools');
-      }
     };
     const refuse = (event) => {
       const target = event.target;

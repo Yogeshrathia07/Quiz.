@@ -1,0 +1,68 @@
+/* ---------------------------------------------------------- the Analysis tab's view switch
+   Charts · Questions · Answer analysis · Rank list · Feedback (AnalysisSection VIEWS) as a
+   Google-style (Material 3 Expressive) button group. The open view opens out to show its name
+   beside its icon; the others fold down to their icons (the name stays their tip and what a
+   screen reader says). Pressing one squeezes the row: it grows and squares off a little while
+   the ones beside it give way, then all spring back. The track and its colours are theme.css's.
+   Loaded last: it is the whole of the buttons' shape and motion. */
+
+.an-filters .an-views{gap:var(--space-0-5)}
+
+.an-filters .an-views button{
+  --pad-rest:var(--space-3);   /* a button at rest */
+  --pad-press:var(--space-4);  /* the one held down: wider */
+  --pad-give:var(--space-2-5); /* each one beside it: narrower, so the row keeps its width */
+  --pad:var(--pad-rest);
+  flex:0 0 auto;
+  justify-content:center;
+  gap:0;
+  min-width:0;
+  padding:0 var(--pad);
+  /* Half its height (a pill), not --radius-pill: from 999px the squaring off would only show in the last instant. */
+  border-radius:var(--radius-lg);
+  transition:padding .3s var(--ease-spring),border-radius .3s var(--ease-spring),background-color var(--dur-hover) var(--ease-out),color var(--dur-hover) var(--ease-out),box-shadow var(--dur-hover) var(--ease-out)
+}
+.an-filters .an-views button svg{display:block}
+
+/* Two faces in one cell: what shows, and under it, unseen, the same with the longest name. The cell is
+   as wide as the wider of the two, so an open view is always the longest name's width, its icon and
+   name centred in it; folded, both are just the icon. */
+.an-filters .an-views button{display:inline-grid;grid-template-areas:"face";align-items:center;justify-items:center}
+.an-filters .an-views .an-face{grid-area:face;display:inline-flex;align-items:center}
+.an-filters .an-views .an-face-sizer{visibility:hidden}
+
+/* The name: folded to nothing beside the icon, opened out on the open view. Two spans, so the
+   width can move from 0fr to 1fr and the words slide out rather than pop in. */
+.an-filters .an-views .an-word{display:grid;grid-template-columns:0fr;margin-left:0;transition:grid-template-columns .36s var(--ease-spring),margin-left .36s var(--ease-spring)}
+.an-filters .an-views .an-word>span{min-width:0;overflow:hidden;white-space:nowrap}
+.an-filters .an-views button[aria-pressed="true"] .an-word{grid-template-columns:1fr;margin-left:var(--space-1-5)}
+
+/* The squeeze. Held down: wider, squarer corners. The ones either side give up the room. */
+.an-filters .an-views button:active{--pad:var(--pad-press);border-radius:var(--radius-sm)}
+.an-filters .an-views button:active:not([aria-pressed="true"]){background:rgb(var(--white-rgb) / .1);color:var(--text)}
+.an-filters .an-views button:has(+ button:active),
+.an-filters .an-views button:active + button{--pad:var(--pad-give)}
+
+/* A phone: the switch has a row of its own, shared out across its buttons. */
+@media (max-width:760px){
+  .an-filters .an-views button{flex:1 1 auto}
+}
+
+/* A narrow toolbar (a small phone, a narrow window): tighter buttons. */
+@container an-tools (max-width:359px){
+  .an-filters .an-views button{--pad-rest:var(--space-2);--pad-press:var(--space-3);--pad-give:var(--space-1-5)}
+}
+/* Narrower still: the open view's name without its icon. */
+@container an-tools (max-width:299px){
+  .an-filters .an-views button[aria-pressed="true"] svg{display:none}
+  .an-filters .an-views button[aria-pressed="true"] .an-word{margin-left:0}
+}
+/* No room for a name at all: every view its icon. */
+@container an-tools (max-width:269px){
+  .an-filters .an-views button[aria-pressed="true"] svg{display:block}
+  .an-filters .an-views .an-word{display:none}
+}
+
+@media (prefers-reduced-motion:reduce){
+  .an-filters .an-views button,.an-filters .an-views .an-word{transition:none}
+}

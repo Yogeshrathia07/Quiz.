@@ -39,6 +39,7 @@ export function VenueFields({ values, onChange, idPrefix, showToast }) {
           <div className="input-with-unit">
             <input
               id={`${idPrefix}-radius`}
+              name={`${idPrefix}-radius`}
               className="text-input"
               type="number"
               min="10"
@@ -53,6 +54,7 @@ export function VenueFields({ values, onChange, idPrefix, showToast }) {
           <label className="field-label" htmlFor={`${idPrefix}-lat`}>Latitude</label>
           <input
             id={`${idPrefix}-lat`}
+            name={`${idPrefix}-lat`}
             className="text-input"
             type="number"
             step="any"
@@ -64,6 +66,7 @@ export function VenueFields({ values, onChange, idPrefix, showToast }) {
           <label className="field-label" htmlFor={`${idPrefix}-lng`}>Longitude</label>
           <input
             id={`${idPrefix}-lng`}
+            name={`${idPrefix}-lng`}
             className="text-input"
             type="number"
             step="any"
@@ -76,28 +79,22 @@ export function VenueFields({ values, onChange, idPrefix, showToast }) {
         <LocateFixed size={15} aria-hidden="true"/>Use my current location
       </button>
 
-      {accuracy !== null && (
+      {/* Only when it needs acting on: a fix that the radius covers was already said in the toast. */}
+      {tooTight && (
         <div>
-          <div className={`notice${tooTight ? ' danger' : ''}`}>
-            <strong>
-              {tooTight
-                ? `This position is only accurate to ±${Math.round(accuracy)} m, but the radius is ${radius} m.`
-                : `Position taken to ±${Math.round(accuracy)} m.`}
-            </strong>
+          <div className="notice danger">
+            <strong>This position is only accurate to ±{Math.round(accuracy)} m, but the radius is {radius} m.</strong>
             <p className="help">
-              {tooTight
-                ? 'A student standing next to you would be refused. Laptops have no GPS — they guess from nearby Wi-Fi — so either widen the radius or set the coordinates from a phone standing at the venue.'
-                : 'The radius comfortably covers that margin.'}
+              A student standing next to you would be refused. Laptops have no GPS — they guess from nearby Wi-Fi — so either widen
+              the radius or set the coordinates from a phone standing at the venue.
             </p>
-            {tooTight && (
-              <button
-                type="button"
-                className="button button-secondary button-small"
-                onClick={() => onChange('locationRadiusMeters', suggestedRadius(accuracy))}
-              >
-                Use {suggestedRadius(accuracy)} m instead
-              </button>
-            )}
+            <button
+              type="button"
+              className="button button-secondary button-small"
+              onClick={() => onChange('locationRadiusMeters', suggestedRadius(accuracy))}
+            >
+              Use {suggestedRadius(accuracy)} m instead
+            </button>
           </div>
         </div>
       )}

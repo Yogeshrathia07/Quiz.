@@ -14,7 +14,7 @@ test('the Excel export includes a response-level analysis sheet', async () => {
     responses: [{
       studentName: 'Student One', email: 'student@stu.upes.ac.in', sapId: '5001', attemptStatus: 'submitted', submittedAt: '2026-09-20T10:10:00.000Z',
       questionNumber: 1, type: 'short', prompt: 'Explain a stack.', selectedAnswer: 'A last-in, first-out collection.', correctAnswer: '',
-      manualGrading: true, answered: true, isCorrect: null, answeredAt: '2026-09-20T10:06:00.000Z'
+      manualGrading: true, answered: true, isCorrect: null, marks: null, maxMarks: 2, answeredAt: '2026-09-20T10:06:00.000Z'
     }]
   });
   const workbook = new ExcelJS.Workbook();
@@ -24,7 +24,11 @@ test('the Excel export includes a response-level analysis sheet', async () => {
   assert.equal(responses.getCell('A4').value, 'Student');
   assert.equal(responses.getCell('H5').value, 'Explain a stack.');
   assert.equal(responses.getCell('I5').value, 'A last-in, first-out collection.');
-  assert.equal(responses.getCell('L5').value, 'Awaiting manual mark');
+  // Marks earned (none yet), out of what the question is worth, and where it stands.
+  assert.equal(responses.getCell('K4').value, 'Marks');
+  assert.equal(responses.getCell('L5').value, 2);
+  assert.equal(responses.getCell('M5').value, 'Awaiting manual mark');
+  assert.ok(workbook.getWorksheet('Marks'), 'and a Marks sheet to mark in');
 });
 
 const onePaper = () => ({
@@ -87,12 +91,61 @@ test('a student downloading their own paper gets only their responses and their 
 test('the Users page audit download adds the complete activity, integrity and location evidence', async () => {
   const workbook = await load(await buildStudentResponseSpreadsheet(onePaper(), { audit: true }));
   assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), [
-    'My responses', 'Test record', 'Activity log', 'Integrity log', 'Location checks'
+    'My responses', 'Test record', 'Activity log', 'Integrity log', 'Location checks', 'Locations'
   ]);
   assert.ok(rowWith(workbook.getWorksheet('Test record'), 'Test date'));
   assert.ok(rowWith(workbook.getWorksheet('Test record'), 'Copy, cut, paste or drag attempts'));
-  assert.ok(rowWith(workbook.getWorksheet('Test record'), 'Text that appeared all at once'));
+  assert.ok(!rowWith(workbook.getWorksheet('Test record'), 'Text that appeared all at once'), 'a check taken out (RETIRED_FLAGS) has no row');
   assert.equal(workbook.getWorksheet('Activity log').getCell('B5').value, 'Answered Q1');
   assert.equal(workbook.getWorksheet('Integrity log').getCell('C5').value, 'fullscreen_exit');
   assert.equal(workbook.getWorksheet('Location checks').getCell('B5').value, 3);
+});
+
+test('the audit download lists every location reading, with a map link', async () => {
+  const data = onePaper();
+  data.locationTrail = [
+    { at: '2026-10-05T04:30:00.000Z', trigger: 'start', status: 'inRange', latitude: 30.3166, longitude: 78.0322, accuracyMeters: 15, distanceMeters: 11 },
+    { at: '2026-10-05T04:31:00.000Z', trigger: 'timer', status: 'inconclusive', latitude: null, longitude: null, accuracyMeters: null, distanceMeters: null }
+  ];
+  const sheet = (await load(await buildStudentResponseSpreadsheet(data, { audit: true }))).getWorksheet('Locations');
+  assert.deepEqual([sheet.getCell('B5').value, sheet.getCell('C5').value, sheet.getCell('F5').value, sheet.getCell('G5').value], [30.3166, 78.0322, 'At the venue', 'Began']);
+  assert.equal(sheet.getCell('H5').value.hyperlink, 'https://www.google.com/maps?q=30.3166,78.0322');
+  assert.equal(sheet.getCell('H6').value, 'No reading');
+  // A student's own download has none of it.
+  assert.equal((await load(await buildStudentResponseSpreadsheet(data))).getWorksheet('Locations'), undefined);
+});
+
+test('the audit download says what each try at Begin came to, and what looks faked', async () => {
+  const data = onePaper();
+  data.locationTrail = [
+    { at: '2026-10-05T04:29:00.000Z', source: 'begin', trigger: 'begin', result: 'outside', status: 'outOfRange', latitude: 30.4, longitude: 78.1, accuracyMeters: 20, distanceMeters: 9800, flags: [] },
+    { at: '2026-10-05T04:29:30.000Z', source: 'begin', trigger: 'begin', result: 'denied', status: null, latitude: null, longitude: null, accuracyMeters: null, distanceMeters: null, flags: [] },
+    { at: '2026-10-05T04:31:00.000Z', source: 'paper', trigger: 'timer', status: 'inRange', latitude: 30.3166, longitude: 78.0322, accuracyMeters: 0, distanceMeters: 11,
+      flags: [{ id: 'zero-accuracy', text: 'accuracy given as 0 m' }] }
+  ];
+  const sheet = (await load(await buildStudentResponseSpreadsheet(data, { audit: true }))).getWorksheet('Locations');
+  assert.deepEqual([sheet.getCell('G5').value, sheet.getCell('I5').value], ['Tried to begin', 'Refused: outside the venue']);
+  assert.equal(sheet.getCell('I6').value, 'Refused: no location (location permission refused)');
+  assert.deepEqual([sheet.getCell('I7').value, sheet.getCell('J7').value], ['', 'accuracy given as 0 m']);
+});
+
+test('the class workbook has every student\'s location checks, with a map', async () => {
+  const file = await buildTestSpreadsheet({
+    test: { title: 'Algorithms quiz', code: 'TEST-EXPORT', locationRequired: true },
+    registrations: [],
+    locations: [
+      { studentName: 'Student One', email: 'one@college.edu', sapId: '5001', at: '2026-10-05T04:29:00.000Z', source: 'begin', trigger: 'begin', result: 'outside',
+        status: 'outOfRange', latitude: 30.4, longitude: 78.1, accuracyMeters: 20, distanceMeters: 9800, flags: [] },
+      { studentName: 'Student One', email: 'one@college.edu', sapId: '5001', at: '2026-10-05T04:31:00.000Z', source: 'paper', trigger: 'question', result: null,
+        status: 'inRange', latitude: 30.3166, longitude: 78.0322, accuracyMeters: 15, distanceMeters: 11, flags: [{ id: 'jump', text: 'moved 3.6 km in 30 s' }] }
+    ]
+  });
+  const sheet = (await load(file)).getWorksheet('Locations');
+  assert.ok(sheet);
+  assert.deepEqual([sheet.getCell('A5').value, sheet.getCell('E5').value, sheet.getCell('G5').value, sheet.getCell('H5').value], ['Student One', 'Tried to begin', 'Refused: outside the venue', 30.4]);
+  assert.equal(sheet.getCell('M5').value.hyperlink, 'https://www.google.com/maps?q=30.4,78.1');
+  assert.deepEqual([sheet.getCell('E6').value, sheet.getCell('F6').value, sheet.getCell('L6').value], ['Changed question', 'At the venue', 'moved 3.6 km in 30 s']);
+  // A test without the venue check has no such sheet.
+  const plain = await buildTestSpreadsheet({ test: { title: 'Algorithms quiz', code: 'TEST-EXPORT' }, registrations: [] });
+  assert.equal((await load(plain)).getWorksheet('Locations'), undefined);
 });

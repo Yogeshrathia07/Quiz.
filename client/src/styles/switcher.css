@@ -1,0 +1,108 @@
+/* ---------------------------------------------------------- the dashboard's switch
+   Overview | Students and Analysis | Results, with "View results" / "Manage quiz"
+   beside it (DashboardScreen Tabs). Two equal halves of a fixed width, so the
+   header never shifts between a quiz and its results; one pill slides under the
+   chosen half. Loaded last: it is the whole of the switch's look. */
+
+[data-area] .dashboard-head .dashboard-section-nav{flex-wrap:nowrap;gap:var(--space-2)}
+
+[data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs{
+  --switch-pad:var(--space-1);
+  position:relative;
+  isolation:isolate;
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-auto-flow:row;
+  gap:0;
+  flex:0 0 auto;
+  box-sizing:border-box;
+  width:var(--switch-width);
+  height:var(--control-height);
+  padding:var(--switch-pad);
+  border:1px solid var(--border);
+  border-radius:var(--radius-pill);
+  background:var(--bg-card);
+  box-shadow:none
+}
+
+/* The pill: half the inside, moved one half along per tab. */
+[data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs .tab-thumb{
+  position:absolute;
+  z-index:-1;
+  top:var(--switch-pad);
+  bottom:var(--switch-pad);
+  left:var(--switch-pad);
+  width:calc(50% - var(--switch-pad));
+  box-sizing:border-box;
+  border:1px solid rgb(var(--primary-rgb) / .48);
+  border-radius:var(--radius-pill);
+  background:rgb(var(--primary-rgb) / .18);
+  transform:translateX(calc(var(--tab-index, 0) * 100%));
+  transition:transform .24s var(--ease-slide)
+}
+
+[data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs .dashboard-tab{
+  position:relative;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:var(--space-1-5);
+  min-width:0;
+  height:100%;
+  min-height:0;
+  padding:0 var(--space-2);
+  border:0;
+  border-radius:var(--radius-pill);
+  background:transparent;
+  color:var(--text-muted);
+  font-size:var(--text-base);
+  font-weight:700;
+  cursor:pointer;
+  transition:color var(--dur-hover) var(--ease-out),background-color var(--dur-hover) var(--ease-out)
+}
+[data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs .dashboard-tab:not(.is-selected):hover{background:rgb(var(--white-rgb) / .05);color:var(--text)}
+[data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs .dashboard-tab:not(.is-selected):active{background:rgb(var(--white-rgb) / .09)}
+[data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs .dashboard-tab.is-selected{background:transparent;border-color:transparent;color:var(--text)}
+[data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs .dashboard-tab:has(input:focus-visible){outline:2px solid var(--primary-text);outline-offset:2px}
+/* The pill shows the choice: no radio circle beside the word. */
+[data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs .tab-radio{display:none}
+[data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs .tab-icon{display:block;flex:0 0 auto}
+[data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs .tab-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs .tab-count{flex:0 0 auto;transition:background-color var(--dur-hover) var(--ease-out),color var(--dur-hover) var(--ease-out)}
+
+/* Beside it, a fixed width and the same height and ends. */
+[data-area] .dashboard-head .dashboard-section-nav .dashboard-area-link.button{
+  flex:0 0 auto;
+  justify-content:center;
+  box-sizing:border-box;
+  width:var(--area-link-width);
+  height:var(--control-height);
+  min-height:var(--control-height);
+  padding:0 var(--space-3);
+  border-radius:var(--radius-pill)
+}
+
+/* A tablet: the switch on its own row under the title, still its fixed size, from the left. */
+@media (max-width:1024px){
+  [data-area] .dashboard-head .dashboard-section-nav{justify-content:flex-start}
+}
+
+/* A phone: the switch takes the room left beside the button (its words give way to icons there). */
+@media (max-width:560px){
+  [data-area] .dashboard-head .dashboard-section-nav{width:100%}
+  [data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs{flex:1 1 auto;width:auto}
+}
+
+/* A very narrow phone or window: beside the button the switch would be squeezed until its
+   halves overlap, so each takes the whole row - the switch, then the button under it. */
+@media (max-width:359px){
+  [data-area] .dashboard-head .dashboard-section-nav{flex-wrap:wrap}
+  [data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs,
+  [data-area] .dashboard-head .dashboard-section-nav .dashboard-area-link.button{flex:1 1 100%;width:100%}
+}
+
+@media (prefers-reduced-motion:reduce){
+  [data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs .tab-thumb,
+  [data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs .dashboard-tab,
+  [data-area] .dashboard-head .dashboard-section-nav .dashboard-tabs .tab-count{transition:none}
+}

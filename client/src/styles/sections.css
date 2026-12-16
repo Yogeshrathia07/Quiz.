@@ -1,0 +1,107 @@
+/* Sections: the quiz builder's Sections part, and the section bar, notes and waiting page on the student's paper. */
+
+/* ------------------------------------------------------------ quiz builder */
+/* Add question and Add section, side by side under the list. */
+.question-table-actions{display:flex;flex-wrap:wrap;gap:var(--space-2-5)}
+/* A section in the question list: its heading (which opens its settings), then its questions and its own Add question. */
+.question-section{display:grid;gap:var(--space-2-5);min-width:0;padding:var(--space-3);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-card)}
+.question-section.is-open{border-color:rgb(var(--primary-rgb) / .55)}
+.question-section.is-homeless{border-color:rgb(var(--warn-rgb) / .55)}
+.question-section.is-homeless>.help{margin:0}
+.question-section-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0}
+.question-section-toggle{display:flex;flex:1 1 220px;align-items:center;gap:var(--space-2-5);min-width:0;min-height:var(--touch-target);padding:var(--space-2) var(--space-2-5);border:0;border-radius:var(--radius-sm);background:transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.question-section-toggle:hover{background:var(--bg-input)}
+.question-section-toggle:active{background:var(--bg-hover)}
+.question-section-toggle:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.question-section-icon{flex:none;color:var(--primary-text)}
+.question-section-text{display:grid;flex:1;gap:var(--space-0-5);min-width:0}
+.question-section-text strong{overflow:hidden;font-size:var(--text-md);font-weight:800;text-overflow:ellipsis;white-space:nowrap}
+.question-section-text small{color:var(--text-muted);font-size:var(--text-sm)}
+.question-section.is-open>.question-section-head .question-row-caret{color:var(--primary-text);transform:rotate(180deg)}
+.question-section>.question-add{justify-self:start}
+/* The question that just changed section (a heading's arrow): marked for a moment, so the eye finds it. */
+.question-row.is-moved{animation:question-moved 1.4s var(--ease-out) both}
+@keyframes question-moved{0%,35%{border-color:var(--primary);box-shadow:0 0 0 3px rgb(var(--primary-rgb) / .35)}100%{box-shadow:0 0 0 3px rgb(var(--primary-rgb) / 0)}}
+@media (prefers-reduced-motion:reduce){.question-row.is-moved{animation:none;border-color:var(--primary)}}
+/* Its settings, opened under the heading. */
+.section-card{display:grid;gap:var(--space-3-5);min-width:0;padding:var(--space-4);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-raised)}
+.section-card-name{width:100%;font-weight:700}
+.section-card-tools{display:flex;flex:none;gap:var(--space-1-5);margin-left:auto}
+.section-card-tools .icon-button{width:36px;min-width:36px;height:36px;min-height:36px;border-radius:var(--radius-pill)}
+.section-card-tools .icon-button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.section-card-tools .icon-button:active:not(:disabled){background:var(--bg-hover)}
+.section-card-tools .icon-button:disabled{opacity:.45;cursor:not-allowed}
+/* Move section: a round button like the arrows; its words are its name and tooltip only. */
+.section-card-tools .action-menu .toolbar-text{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.section-card-tools .icon-button.is-danger{color:var(--bad);border-color:rgb(var(--bad-rgb) / .55)}
+.section-card-tools .icon-button.is-danger:hover:not(:disabled){background:var(--bad-fill);border-color:var(--bad-fill);color:var(--white)}
+.section-card-part{display:grid;gap:var(--space-2);min-width:0}
+.section-card-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--space-3) var(--space-4);min-width:0}
+.section-card-time .pick-field{min-width:220px}
+/* A section's own "Inside this section": as wide as the Time choice under it. */
+.section-card-row>.pick-field{min-width:220px}
+/* Question settings, with sections: Between sections and Inside each section, side by side, the line under them. */
+.section-flow-fields{display:grid;gap:var(--space-2)}
+.section-flow-picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--space-3) var(--space-4)}
+.section-flow-line{margin:0}
+.section-card-clock{display:flex;flex-wrap:wrap;gap:var(--space-3) var(--space-4);min-width:0}
+.section-card-when{display:grid;gap:var(--space-1-5);min-width:0}
+.creator-sections-note{margin:0}
+@media (max-width:560px){
+  .question-section{padding:var(--space-2)}
+  /* The heading keeps its arrows and bin on its own line: the name gives way instead. */
+  .question-section-head{flex-wrap:nowrap}
+  .question-section-toggle{flex-basis:0;padding-right:var(--space-1)}
+  .question-section-toggle .question-row-caret{display:none}
+  .section-card{padding:var(--space-3)}
+  .section-card-time .pick-field,.section-card-row>.pick-field{min-width:0;width:100%}
+}
+
+/* --------------------------------------------------------- student's paper */
+/* Where the student is: the open section, how far through, and "answer any N". */
+.exam-section-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-1-5) var(--space-3);margin-bottom:var(--space-2-5);padding:var(--space-2-5) var(--space-4);border-radius:var(--radius-md);background:var(--bg-card)}
+.exam-notices>.exam-section-bar:last-child{margin-bottom:0}
+.exam-section-name{display:flex;align-items:baseline;gap:var(--space-2);min-width:0;color:var(--text);font-size:var(--text-base);font-weight:800}
+.exam-section-name small{color:var(--text-muted);font-size:var(--text-xs);font-weight:650}
+.exam-section-facts{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1-5) var(--space-3);color:var(--text-soft);font-size:var(--text-sm);font-weight:650}
+.exam-section-limit.is-full{color:var(--gold)}
+.exam-section-clock{font-variant-numeric:tabular-nums;color:var(--text)}
+.exam-section-clock.is-low{color:var(--warn)}
+/* A section heading in the palette and on the one-page paper, when sections are not sat in order. */
+.q-dots-section{flex:none;align-self:center;max-width:100%;overflow:hidden;padding:0 var(--space-1);color:var(--text-muted);font-size:var(--text-xs);font-weight:800;letter-spacing:.02em;text-overflow:ellipsis;white-space:nowrap}
+.q-list-section{margin:var(--space-2) 0 0;padding:0 var(--space-1);color:var(--text);font-size:var(--text-md);font-weight:800}
+.q-list-section small{margin-left:var(--space-2);color:var(--text-muted);font-size:var(--text-xs);font-weight:650}
+/* A question the section's "answer any N" holds back until another answer is cleared. */
+.q-limit-note{margin:0 0 var(--space-2);color:var(--gold);font-size:var(--text-sm);font-weight:650}
+
+/* Waiting for the next section's clock start. */
+.section-wait{display:grid;place-items:center;align-content:center;gap:var(--space-3);min-height:50vh;padding:var(--space-8) var(--space-4);text-align:center}
+.section-wait h2{margin:0;color:var(--text);font-size:var(--text-xl)}
+.section-wait p{max-width:44ch;margin:0;color:var(--text-soft)}
+.section-wait-clock{color:var(--text);font-size:var(--text-2xl);font-weight:800;font-variant-numeric:tabular-nums}
+
+/* ------------------------------------------------- the teacher's student view */
+.section-record{display:grid;gap:var(--space-2);margin:0;padding:0;list-style:none}
+.section-record li{display:grid;gap:var(--space-1);padding:var(--space-2-5) var(--space-3);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-raised)}
+.section-record-top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:var(--space-1) var(--space-3);color:var(--text);font-size:var(--text-base)}
+.section-record-top span{color:var(--text-soft);font-size:var(--text-sm);font-variant-numeric:tabular-nums}
+.section-record-when{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-2);color:var(--text-muted);font-size:var(--text-sm)}
+.section-record-how{color:var(--text-soft);font-weight:700}
+.section-record-how.is-time,.section-record-how.is-missed{color:var(--warn)}
+.row-section{display:block;color:var(--text-muted);font-size:var(--text-xs);font-weight:650;white-space:nowrap}
+/* The activity log: a section entered or left in blue; one ended by its clock with an amber edge, as time running out is not the student's doing. */
+.activity-log li.is-section{--kind:rgb(var(--primary-rgb) / .14);--kind-ink:var(--primary-text)}
+.activity-log li.is-section.is-alert{--kind:rgb(var(--mark-pending-rgb) / .14);--kind-ink:var(--mark-pending);box-shadow:inset 3px 0 0 var(--mark-pending)}
+.activity-log li.is-section .activity-kind{color:var(--kind-ink)}
+/* A question's answer type: one box that opens the four types. */
+.question-type-pick{max-width:360px}
+/* An open question's words are in its editor, not its title line: on a phone its type, options and marks move up into that line. */
+@media (max-width:680px){
+  .question-row.is-open .question-row-words{display:none}
+  .question-row.is-open .question-row-meta{grid-column:2;grid-row:1;align-self:center}
+}
+.section-card-note{margin:0}
+/* An empty section (Create asks to remove it), and clock times that clash. */
+.question-section-text small.is-empty{color:var(--warn)}
+.question-section-problem{display:inline-flex;align-items:center;gap:var(--space-1);margin-left:var(--space-2);color:var(--bad);font-weight:700}
+.section-card-problem{margin:0;flex-basis:100%;color:var(--bad);font-weight:650}

@@ -30,6 +30,13 @@ export function questionType(question) {
 }
 
 /**
+ * What a question is as the editor and the paper show it: its type - or
+ * 'file' for one answered with files, which counts as a short answer
+ * everywhere else (the mix, marks, estimates: see domain/answer-files.js).
+ */
+export const questionKind = (question) => (question?.upload ? 'file' : questionType(question));
+
+/**
  * The questions new papers are drawn from. An edited or deleted question that
  * papers already handed out still use stays in the bank, `retired`, so those
  * papers can still show and mark it - but no new paper gets it.
@@ -91,18 +98,37 @@ export function selectedAttemptQuestions(test, seed, slot = null) {
   const bank = activeQuestions(test);
   if (bank.length < test.questionCount) throw new PublicTestError(503, 'The test is not configured correctly.');
   const spread = test.questionDraw === 'spread' && Number.isInteger(slot);
+  // Sections (domain/sections.js): each draws its own mix from its own
+  // questions, shuffled within itself, and the paper is the sections in order.
+  if (Array.isArray(test.sections) && test.sections.length) {
+    const selected = test.sections.flatMap((section) => drawMix(
+      test, bank.filter((question) => question.sectionId === section.id), section.mix, { seed: `${seed}:s${section.id}`, slot, spread, scope: `s${section.id}:` }
+    ));
+    if (selected.length !== test.questionCount) throw new PublicTestError(503, 'The test question pool is not configured correctly.');
+    return selected;
+  }
   if (!test.questionMix) {
     if (spread) return spreadBlock(test, bank, test.questionCount, slot, 'all');
     return (test.shuffleQuestions ? stableSort(bank, seed) : bank).slice(0, test.questionCount);
   }
+  const selected = drawMix(test, bank, test.questionMix, { seed, slot, spread, scope: '' });
+  if (selected.length !== test.questionCount) throw new PublicTestError(503, 'The test question pool is not configured correctly.');
+  return selected;
+}
+
+/**
+ * `mix` questions of each type from `bank`, in the paper's order. `scope`
+ * keeps one section's spread blocks apart from another's; with none (a test
+ * without sections) every key is the one papers have always been drawn with.
+ */
+function drawMix(test, bank, mix, { seed, slot, spread, scope }) {
   const selected = QUESTION_TYPES.flatMap((type) => {
     const candidates = bank.filter((question) => questionType(question) === type);
-    const requested = Number(test.questionMix[type] || 0);
+    const requested = Number(mix?.[type] || 0);
     if (candidates.length < requested) throw new PublicTestError(503, 'The test question pool is not configured correctly.');
-    if (spread) return spreadBlock(test, candidates, requested, slot, type);
+    if (spread) return spreadBlock(test, candidates, requested, slot, `${scope}${type}`);
     const ordered = test.shuffleQuestions ? stableSort(candidates, `${seed}:${type}`) : candidates;
     return ordered.slice(0, requested);
   });
-  if (selected.length !== test.questionCount) throw new PublicTestError(503, 'The test question pool is not configured correctly.');
   return test.shuffleQuestions ? stableSort(selected, `${seed}:question-order`) : selected;
 }
