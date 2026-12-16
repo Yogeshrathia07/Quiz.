@@ -9,7 +9,7 @@ import { mailAllowance } from '../data/mail-allowance.js';
 import { studentResponseData, timeTakenSeconds } from '../domain/presenters.js';
 import { buildResultMail, resultMailOptions } from '../domain/result-mail.js';
 import { resultAnalysisImageFor } from '../domain/result-mail-image.js';
-import { responsesAvailable, resultSummary } from './attempt-service.js';
+import { marksWithheld, responsesAvailable, resultSummary } from './attempt-service.js';
 import { classStats, standingIn } from './overview-service.js';
 import { paperMarks, paperScore } from '../domain/marks.js';
 
@@ -52,6 +52,8 @@ function testProblem(test) {
 function studentProblem(test, registration) {
   const attempt = registration.attempt;
   if (attempt?.status !== 'submitted') return 'No paper handed in';
+  // Cancelled: never emailed their marks - checked again when the email is sent, so one cancelled after queuing is not sent.
+  if (marksWithheld(registration)) return 'Result cancelled';
   if (registration.accountType === 'guest' || isGuestAccount(registration.collegeEmail)) return 'Guest - no email';
   if (!responsesAvailable(test, attempt)) return 'Marks not out yet';
   if (!resultSummary(test, attempt).released) return 'Still to be marked';

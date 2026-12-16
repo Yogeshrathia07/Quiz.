@@ -1,6 +1,7 @@
 import { describeEvent, keptEvents } from './integrity.js';
 import { kindWord } from './device.js';
 import { locationLogEntries } from './location-log.js';
+import { isAnswered } from './attempt-rules.js';
 
 /**
  * Every answer a student saves is appended to `attempt.answerLog`, capped so
@@ -77,7 +78,9 @@ export function activityLog(test, registration) {
 
   add(registration.requestedAt, 'join', 'Asked to join the test');
   if (registration.decidedAt) {
-    add(registration.decidedAt, 'join', registration.status === 'rejected' ? 'Registration rejected' : 'Registration approved');
+    // Turned away after handing in: their result was cancelled, with the teacher's reason if they gave one.
+    if (registration.status === 'rejected' && attempt?.status === 'submitted') add(registration.decidedAt, 'cancel', 'Result cancelled', registration.rejectReason || '');
+    else add(registration.decidedAt, 'join', registration.status === 'rejected' ? 'Registration rejected' : 'Registration approved');
   }
   if (attempt) {
     add(attempt.startedAt, 'start', 'Started the test', attempt.device ? `On a ${kindWord(attempt.device.kind)} (${attempt.device.label})` : '');
@@ -96,6 +99,27 @@ export function activityLog(test, registration) {
       add(entry.closedAt, entry.how === 'time' ? 'lock' : 'answer',
         `${LEFT[entry.how] || 'Moved on from'} Q${numbers.get(entry.questionId) ?? '?'}`, `after ${seconds}s`);
     }
+    // Sections one at a time (domain/sections.js): each one entered and left - moved on by the student, its time
+    // run out, or its clock window over before they got to it - and the one open now.
+    const sectionNames = new Map((test.sections || []).map((section) => [section.id, section.name]));
+    const ENDED = { student: 'Finished', time: 'Time ran out in', missed: 'Missed' };
+    for (const entry of attempt.sections?.log || []) {
+      const name = sectionNames.get(entry.sectionId) || 'a section';
+      if (entry.enteredAt) add(entry.enteredAt, 'section', `Entered ${name}`);
+      const minutes = entry.enteredAt ? Math.max(0, Math.round((new Date(entry.closedAt) - new Date(entry.enteredAt)) / 60_000)) : null;
+      add(entry.closedAt, 'section', `${ENDED[entry.how] || 'Left'} ${name}`,
+        entry.how === 'missed' ? 'its time was over before they reached it' : minutes === null ? '' : `after ${minutes} min`);
+      // Ended by the clock rather than by the student: marked, as a location alert is.
+      if (entry.how !== 'student' && entries.length) entries.at(-1).alert = true;
+    }
+    // A forward-only section: each question left with Next, final from then on.
+    for (const move of attempt.sections?.moves || []) {
+      const answered = isAnswered((attempt.answers || []).find((answer) => answer.questionId === move.questionId) || {});
+      add(move.at, 'section', `Moved on from Q${numbers.get(move.questionId) ?? '?'}`,
+        `in ${sectionNames.get(move.sectionId) || 'a section'}${answered ? '' : ', not answered'}`);
+    }
+    const openSection = attempt.sections && (test.sections || [])[attempt.sections.index];
+    if (openSection && attempt.sections.enteredAt) add(attempt.sections.enteredAt, 'section', `Entered ${openSection.name}`);
     if (attempt.status === 'submitted') add(attempt.submittedAt, 'submit', attempt.submittedBy === 'time' ? 'Submitted automatically (time up)' : 'Submitted the test');
   }
   add(registration.exitedAt, 'submit', 'Signed out (guest) - paper submitted');

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDownAZ, ArrowRight, ArrowUpDown, BarChart3, ChartColumnBig, ChartPie, Check, CheckCheck, ChevronDown, ChevronRight, ClipboardPaste, Clock, Download,
-  FileQuestionMark, ListChecks, ListFilter, ListOrdered, Info, Lock, LogOut, MessageSquareText, PenLine, ScrollText, Search, ShieldCheck, SlidersHorizontal,
+  FileQuestionMark, ListChecks, ListFilter, ListOrdered, Info, Lock, LogOut, MessageSquareText, PenLine, History, Search, ShieldCheck, SlidersHorizontal,
   TrendingDown, TrendingUp, Trophy, UserCheck, UserX, Users, X
 } from 'lucide-react';
 import { ChoiceMenu } from '../../components/ChoiceMenu.jsx';
@@ -1133,7 +1133,7 @@ function StudentCard({ row, questions, columns, onClose, onReview, onLog }) {
       <div className="an-student-actions">
         <button type="button" className="button button-secondary" onClick={onClose}>Close</button>
         <button type="button" className="button button-secondary" onClick={() => { onClose(); onLog(row.student.id, { sapId: row.student.sapId, name: row.student.name }); }}>
-          <ScrollText size={16} aria-hidden="true"/>Activity log
+          <History size={16} aria-hidden="true"/>Log
         </button>
         <button type="button" className="button button-primary" onClick={() => { onClose(); onReview(row.student.id); }}>
           <PenLine size={16} aria-hidden="true"/>Open the paper to mark
@@ -1598,7 +1598,7 @@ function AnalysisView({ test, matrix, onReview, onLog, answerFilter, onAnswerFil
         <div className="an-charts">
           <div className="an-tiles">
             <Tile label={answers.result.active ? 'Matching students' : 'Attempted'} value={answers.result.active ? stats.inGroup : stats.attempted}
-              sub={answers.result.active ? 'Submitted papers' : `${stats.absent} ${test.isClosed ? 'absent' : 'not begun'}${stats.writing ? `, ${stats.writing} writing` : ''}`}/>
+              sub={answers.result.active ? 'Submitted papers' : `${stats.absent} ${test.isClosed ? 'absent' : 'not begun'}${stats.writing ? `, ${stats.writing} writing` : ''}${stats.cancelled ? `, ${stats.cancelled} cancelled (not counted)` : ''}`}/>
             <Tile label="Average" value={figure(stats.averageMarks, stats.average)} sub={inMarks ? percentText(stats.average) : null}/>
             <Tile label="Median" value={figure(stats.medianMarks, stats.median)} sub={inMarks ? percentText(stats.median) : null}/>
             <Tile label="Highest" value={figure(stats.highestMarks, stats.highest)} sub={inMarks ? percentText(stats.highest) : null}/>

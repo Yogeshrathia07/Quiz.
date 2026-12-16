@@ -56,6 +56,29 @@ export function withoutAwayCheck(run) {
 }
 
 /**
+ * A file-upload question opens the device's own file picker (or camera app),
+ * which hides the page and may drop it out of fullscreen. That is not
+ * leaving the test - for at most `ms`. Call the function this returns when
+ * the picker is done (a file chosen, or none); still away then, the paper
+ * asks the student back without counting it (fullscreen comes back with a
+ * tap). Still away when `ms` runs out: counted, from then.
+ */
+let pickerUntil = 0;
+let onPickerEnd = null;
+export function openFilePicker(ms) {
+  pickerUntil = Date.now() + ms;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const inTime = Date.now() < pickerUntil;
+    pickerUntil = 0;
+    // The page's own focus and size settle a moment after the picker goes.
+    if (inTime) window.setTimeout(() => onPickerEnd?.(), 300);
+  };
+}
+
+/**
  * The student just pressed Begin on this page. The paper may open before the
  * browser has granted fullscreen (or a location prompt took it away); that
  * is not leaving the test, so it is asked for again without being counted.
@@ -148,7 +171,15 @@ export function useAwayMonitor({ enabled, enforceFullscreen, serverAway, onLeave
     // it only a note if the student is back within moments. A page closing or
     // reloading is never that.
     const typingNow = () => isTextBox(document.activeElement) || Date.now() - lastTyped.current < TYPING_AFTERGLOW_MS;
+    let pickerTimer = null;
     const leave = (detail, { report = true, counted = true, since = Date.now(), typing = false } = {}) => {
+      // The file picker is open (openFilePicker): not leaving - unless it is still away when its time runs out.
+      if (counted && Date.now() < pickerUntil) {
+        window.clearTimeout(pickerTimer);
+        const until = pickerUntil;
+        pickerTimer = window.setTimeout(() => { if (!present()) leave(detail, { report, since: until, typing }); }, until - Date.now() + 50);
+        return;
+      }
       if (awaySince.current) {
         if (!silent.current || !counted) return;
         // Really leaving while fullscreen was still being asked for: that one counts.
@@ -210,8 +241,14 @@ export function useAwayMonitor({ enabled, enforceFullscreen, serverAway, onLeave
       blurred.current = false;
       settle();
     };
+    // Back from the file picker in time: anything still keeping them away (fullscreen, mostly) is asked for again, not counted.
+    onPickerEnd = () => {
+      window.clearTimeout(pickerTimer);
+      if (present()) { settle(); return; }
+      leave(document.hidden ? 'tab_switch' : isSplitScreen() ? 'split_screen' : mustBeFullscreen && !inFullscreen() ? 'not_fullscreen' : 'focus_lost', { counted: false });
+    };
     const onBlur = () => {
-      if (pausedDepth > 0 || document.hidden) return;
+      if (pausedDepth > 0 || document.hidden || Date.now() < pickerUntil) return;
       blurred.current = true;
       const since = Date.now();
       const typing = typingNow();
@@ -279,6 +316,8 @@ export function useAwayMonitor({ enabled, enforceFullscreen, serverAway, onLeave
       document.removeEventListener('focusout', onTextBoxLeft);
       window.clearTimeout(splitTimer);
       window.clearTimeout(blurTimer);
+      window.clearTimeout(pickerTimer);
+      onPickerEnd = null;
       recheckRef.current = () => null;
       window.removeEventListener('resize', onResize);
       document.removeEventListener('pointerdown', onTap, true);

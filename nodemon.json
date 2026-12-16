@@ -1,0 +1,5 @@
+{
+  "watch": ["src", ".env", "package.json", "package-lock.json"],
+  "ext": "js,mjs,cjs,json",
+  "delay": 2500
+}

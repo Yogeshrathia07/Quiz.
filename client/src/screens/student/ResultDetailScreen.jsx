@@ -91,7 +91,10 @@ export function ResultDetailScreen({ code, go, showToast, isStudent = true }) {
           <aside className="card result-side">
             <div className="result-side-top">
               {backButton}
-              <p className={`result-state ${row.released ? 'is-out' : 'is-waiting'}`}>{row.released ? 'Marks released' : 'Marks pending'}</p>
+              {/* Cancelled by the teacher: the marks are not coming, so not "pending" (the message below says why). */}
+              <p className={`result-state ${row.released ? 'is-out' : 'is-waiting'}`}>
+                {row.released ? 'Marks released' : row.waitingFor === 'rejected' ? 'Result cancelled' : 'Marks pending'}
+              </p>
               <DownloadResponses result={row}/>
             </div>
             <div className="result-side-head">

@@ -21,8 +21,8 @@ import {
   blockUser, deleteUser, listUsers, setUserName, setUserSapId, unblockUser, userDetail, userResponseData
 } from '../services/user-service.js';
 import {
-  attemptResult, getAttempt, goToQuestion, markShown, nextQuestion, questionsAhead, recordFullscreenEvent, recordFullscreenEvents, recordLocationCheck, releaseNextKey,
-  saveAnswer, saveFeedback, startAttempt, submitAttemptForStudent
+  addAnswerFile, answerFileForStudent, answerFileForTeacher, attemptResult, getAttempt, goToQuestion, markShown, nextQuestion, nextQuestionInSection, nextSection, questionsAhead, recordFullscreenEvent,
+  recordFullscreenEvents, recordLocationCheck, releaseNextKey, removeAnswerFile, saveAnswer, saveFeedback, startAttempt, submitAttemptForStudent
 } from '../services/attempt-service.js';
 import { attemptRevision, compactAnswerResponse, compactAttemptState, revisionedAttempt } from '../domain/attempt-sync.js';
 import { imageIdOf } from '../domain/question-image.js';
@@ -32,8 +32,9 @@ import {
   continueAttempt, pauseAttempt, reopenTest, restartAttempt, resetTest, resumeAttempt, reopenStudentPaper, submitStudentPaper, setDeviceOverride, setLocationOverride, setTestEndTime, startTest, updateStudentSapId
 } from '../services/admin-service.js';
 import { exportWorkerStats, runExportJob } from '../export/worker-pool.js';
+import { quizFileName } from '../export/file-names.js';
 import { performanceSnapshot } from '../services/traffic.js';
-import { requireOwnedTest, requireRegistration, requireTestForStudent } from '../data/test-repository.js';
+import { attemptContext, requireOwnedTest, requireRegistration, requireTestForStudent } from '../data/test-repository.js';
 import { publishLiveEvent } from '../coordination/index.js';
 import { openAdminUpdates, openStudentUpdates } from '../realtime/live-updates.js';
 import {
@@ -52,6 +53,11 @@ import {
   newJoinCode, unlinkQuiz, unlinkSession, updateClassroom, updateMaterial, uploadMaterial
 } from '../services/classroom-service.js';
 import { MATERIAL_TYPES, MAX_MATERIAL_BYTES } from '../domain/classroom.js';
+import { pingDatabase } from '../db/index.js';
+import { searchStudents } from '../services/people-search.js';
+import { addAssignmentRoutes } from './assignment-routes.js';
+import { sendStoredFile } from './file-response.js';
+import { uploadRoute, uploadStats, uploadsInFlight } from './upload-route.js';
 
 /** Forwards any thrown PublicTestError to the central error handler. */
 const route = (handler) => async (req, res, next) => {
@@ -107,7 +113,8 @@ const sendResponseSheet = async (res, data, { audit = false } = {}) => {
   // Keep numeric SAP IDs in the download name (`\w`, not the literal letter
   // "w"); this also makes one student's file easy to identify after export.
   const who = String(data.student.sapId || data.student.email.split('@')[0]).replace(/[^\w.-]/g, '');
-  res.type(XLSX_TYPE).attachment(`${data.test.code}-${who}-${audit ? 'audit' : 'responses'}.xlsx`).send(await runExportJob('student', data, { audit }));
+  // Named quiz first (export/file-names.js): "Data Structures Quiz - 500123456 responses - TEST-AB12CD - 2026-12-01.xlsx".
+  res.type(XLSX_TYPE).attachment(quizFileName(data.test, `${who} ${audit ? 'audit' : 'responses'}`, 'xlsx')).send(await runExportJob('student', data, { audit }));
 };
 
 export function createApiRouter() {
@@ -134,6 +141,16 @@ export function createApiRouter() {
     if (!reach && !restart) { next(); return; }
     Promise.all([reach, restart]).then(() => next(), () => next());
   });
+  // For a process manager or an uptime check: is this process up, and does its database answer? Nothing about anyone.
+  router.get('/healthz', route(async (_req, res) => {
+    const database = await pingDatabase();
+    res.set('Cache-Control', 'no-store').status(database ? 200 : 503).json({
+      ok: database,
+      database: database ? 'up' : 'down',
+      uptimeSeconds: Math.round(process.uptime()),
+      uploads: { inFlight: uploadsInFlight(), ...uploadStats }
+    });
+  }));
   // The server asking for itself at its public address: proof students can reach it (reachability.js).
   router.get('/api/reach', (_req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -256,6 +273,20 @@ export function createApiRouter() {
     signal({ code: attempt.code, kind: 'answer_saved' });
     res.json(body.compact === true ? compactAnswerResponse(attempt, body.questionId) : { attempt });
   }));
+  // A file-upload question: one file as the body (its name in X-File-Name, its type in X-File-Type), the browser's own id
+  // for it in the address - sent again after a dropped connection, the same file. Taking one out, and looking at one again.
+  router.put('/api/test-attempts/:attemptId/questions/:questionId/files/:uploadId', requireTestTaker, uploadRoute('answer', async (req) => {
+    const reply = await addAnswerFile(req, req.params.attemptId, req.params.questionId, req.params.uploadId);
+    // The teacher's dashboard: a refresh hint, as for any answer saved.
+    signal({ code: (await attemptContext(req.params.attemptId))?.test?.code, kind: 'answer_saved' });
+    return reply;
+  }));
+  router.delete('/api/test-attempts/:attemptId/questions/:questionId/files/:fileId', requireTestTaker, route(async (req, res) => {
+    res.json(await removeAnswerFile(req, req.params.attemptId, req.params.questionId, req.params.fileId));
+  }));
+  router.get('/api/test-attempts/:attemptId/files/:fileId', requireTestTaker, route(async (req, res) => {
+    sendStoredFile(req, res, await answerFileForStudent(req, req.params.attemptId, req.params.fileId), { label: 'Answer file' });
+  }));
   // Strict timing: close the open question and open the next.
   router.post('/api/test-attempts/:attemptId/next', requireTestTaker, route(async (req, res) => {
     const attempt = await nextQuestion(req, req.params.attemptId, req.body || {});
@@ -265,6 +296,18 @@ export function createApiRouter() {
   // Going back, where the test allows it: leave the open question for one already seen that still has time.
   router.post('/api/test-attempts/:attemptId/go', requireTestTaker, route(async (req, res) => {
     const attempt = await goToQuestion(req, req.params.attemptId, req.body || {});
+    signal({ code: attempt.code, kind: 'question_next' });
+    res.json({ attempt });
+  }));
+  // Sections one at a time: close the open section (the student said yes, or its time ran out) and open the next.
+  router.post('/api/test-attempts/:attemptId/next-section', requireTestTaker, route(async (req, res) => {
+    const attempt = await nextSection(req, req.params.attemptId, req.body || {});
+    signal({ code: attempt.code, kind: 'question_next' });
+    res.json({ attempt });
+  }));
+  // A forward-only section: leave the open question (final from now on) for the next one in the section.
+  router.post('/api/test-attempts/:attemptId/section-question-next', requireTestTaker, route(async (req, res) => {
+    const attempt = await nextQuestionInSection(req, req.params.attemptId, req.body || {});
     signal({ code: attempt.code, kind: 'question_next' });
     res.json({ attempt });
   }));
@@ -354,12 +397,13 @@ export function createApiRouter() {
     route(async (req, res) => res.json(await questionStatistics(req, req.params.code, req.params.questionId))));
   router.get('/api/admin/tests/:code/export.csv', requireAdmin, route(async (req, res) => {
     const dashboard = await adminDashboard(req, req.params.code);
-    res.type('text/csv').attachment(`${req.params.code}-registrations.csv`).send(csvForAdmin(dashboard));
+    res.type('text/csv').attachment(quizFileName(dashboard.test, 'registrations', 'csv')).send(csvForAdmin(dashboard));
   }));
   router.get('/api/admin/tests/:code/export.xlsx', requireAdmin, route(async (req, res) => {
     const dashboard = await adminExportData(req, req.params.code);
     res.type(XLSX_TYPE)
-      .attachment(`${dashboard.test.code}-test-data.xlsx`)
+      // The quiz's title first, then what it is: "Data Structures Quiz - results - TEST-AB12CD - 2026-12-01.xlsx".
+      .attachment(quizFileName(dashboard.test, 'results', 'xlsx'))
       .send(await runExportJob('test', dashboard));
   }));
 
@@ -479,6 +523,8 @@ export function createApiRouter() {
     res.type('image/svg+xml').set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:")
       .send(await classroomQrSvg(req, req.params.code, classJoinUrl(req)));
   }));
+  // Students to add by hand to a classroom or an assignment, found by name, email or SAP ID.
+  router.get('/api/admin/students', requireAdmin, route(async (req, res) => res.json(await searchStudents(req.query.q))));
   router.get('/api/admin/classrooms/:code/members', requireAdmin, route(async (req, res) => res.json(await membersForTeacher(req, req.params.code))));
   router.post('/api/admin/classrooms/:code/members', requireAdmin, route(async (req, res) => res.json(await addMembers(req, req.params.code, req.body || {}))));
   router.post('/api/admin/classrooms/:code/members/decision', requireAdmin, route(async (req, res) => res.json(await decideMembers(req, req.params.code, req.body || {}))));
@@ -521,6 +567,9 @@ export function createApiRouter() {
   // What a join link opens on - the class's name, before signing in too - and joining it.
   router.get('/api/classroom-join/:joinCode', joinLimit, route(async (req, res) => res.json(await joinPreview(req, req.params.joinCode))));
   router.post('/api/classroom-join/:joinCode', requireAccount, joinLimit, route(async (req, res) => res.status(201).json(await joinClassroom(req, req.params.joinCode))));
+
+  /* ----------------------------------------------------------- assignments */
+  addAssignmentRoutes(router, { baseUrl });
 
   /* ------------------------------------------------------------ attendance */
   // Students: opening the scanned link (no sign-in needed to see it), then marking.
@@ -577,6 +626,10 @@ export function createApiRouter() {
     const response = await bulkDecision(req, req.params.code, req.params.action, req.body || {}, { compact: true });
     signalTest(req.params.code, 'registrations_changed', { test: response.test });
     res.json(response);
+  }));
+  // A file in a student's answer to a file-upload question, to mark.
+  router.get(`${registrationPath}/files/:fileId`, requireAdmin, route(async (req, res) => {
+    sendStoredFile(req, res, await answerFileForTeacher(req, req.params.code, req.params.registrationId, req.params.fileId), { label: 'Answer file' });
   }));
   router.get(`${registrationPath}/manual-review`, requireAdmin, route(async (req, res) => {
     res.json(await manualReview(req, req.params.code, req.params.registrationId));
@@ -654,8 +707,10 @@ export function createApiRouter() {
   }));
   // Keep last: :action would otherwise swallow the named routes above.
   router.post(`${registrationPath}/:action`, requireAdmin, route(async (req, res) => {
-    const response = await decideRegistration(req, req.params.code, req.params.registrationId, req.params.action, { compact: true });
-    signalRegistration(req.params.code, req.params.registrationId, 'registration_changed', { registration: response.registration });
+    const response = await decideRegistration(req, req.params.code, req.params.registrationId, req.params.action, { compact: true, reason: req.body?.reason });
+    // The student's own page hears only what it shows - never the teacher's reason for cancelling a result.
+    const { status, requestedAt } = response.registration || {};
+    signalRegistration(req.params.code, req.params.registrationId, 'registration_changed', { registration: { status, requestedAt } });
     res.json(response);
   }));
 

@@ -30,6 +30,7 @@ export function compactAnswerResponse(attempt, questionId) {
       questionId: question.id,
       selectedOptions: question.selectedOptions || [],
       answerText: question.answerText || '',
+      ...(question.files ? { files: question.files } : {}),
       answered: Boolean(question.answered),
       locked: Boolean(question.locked)
     } : null

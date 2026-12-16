@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, post } from '../../../lib/api.js';
-import { dateTime, durationLabel } from '../../../lib/format.js';
+import { clockTime, dateTime, durationLabel } from '../../../lib/format.js';
 import { Modal } from '../../../components/Modal.jsx';
 import { PersonLink } from '../../../components/PersonLink.jsx';
 import { InfoTip } from '../../../components/InfoTip.jsx';
 import { RichText } from '../../../components/RichText.jsx';
 import { QuestionImage } from '../../../components/QuestionImage.jsx';
-import { ExternalLink, Flag, LogOut, MapPin, MapPinOff, PenLine, Search, ShieldAlert, WifiOff } from 'lucide-react';
+import { ExternalLink, Flag, Layers, LogOut, MapPin, MapPinOff, PenLine, Search, ShieldAlert, WifiOff } from 'lucide-react';
 import { FilterMenu } from '../../../components/FilterMenu.jsx';
 import { applyFilters } from '../../../lib/filters.js';
 
@@ -73,7 +73,7 @@ const duration = (ms) => {
 const clock = (value) => new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(value));
 const KIND_LABEL = {
   join: 'Joined', start: 'Start', answer: 'Answer', exit: 'Left', return: 'Back', flag: 'Blocked', lock: 'Lock', restart: 'Restart', submit: 'Submit',
-  offline: 'Offline', late: 'Late', location: 'Place', other: ''
+  offline: 'Offline', late: 'Late', location: 'Place', section: 'Section', cancel: 'Cancel', other: ''
 };
 /** A position on a map, in a new tab. */
 const mapHref = ({ latitude, longitude }) => `https://www.google.com/maps?q=${latitude},${longitude}`;
@@ -94,7 +94,9 @@ const LOG_GROUPS = [{
     { id: 'location', label: 'Location checks', test: (entry) => entry.kind === 'location' },
     // Refused at Begin, away from the venue, no reading, or a reading that looks faked (domain/location-log.js).
     { id: 'location-alerts', label: 'Location alerts', test: (entry) => entry.kind === 'location' && Boolean(entry.alert) },
-    { id: 'steps', label: 'Joined, started, submitted', test: (entry) => !['answer', 'late', 'exit', 'return', 'flag', 'lock', 'offline', 'location'].includes(entry.kind) }
+    // Sections sat one at a time: each entered and left (src/domain/sections.js).
+    { id: 'sections', label: 'Sections', test: (entry) => entry.kind === 'section' },
+    { id: 'steps', label: 'Joined, started, submitted', test: (entry) => !['answer', 'late', 'exit', 'return', 'flag', 'lock', 'offline', 'location', 'section'].includes(entry.kind) }
   ]
 }];
 const LOG_ICONS = {
@@ -104,6 +106,7 @@ const LOG_ICONS = {
   offline: { icon: WifiOff, tone: 'warn' },
   location: { icon: MapPin, tone: 'info' },
   'location-alerts': { icon: MapPinOff, tone: 'bad' },
+  sections: { icon: Layers, tone: 'info' },
   steps: { icon: Flag, tone: 'muted' }
 };
 const searchText = (entry) => `${entry.label} ${entry.detail || ''} ${KIND_LABEL[entry.kind] || ''}`.toLowerCase();
@@ -111,7 +114,8 @@ const searchText = (entry) => `${entry.label} ${entry.detail || ''} ${KIND_LABEL
 /**
  * The student's whole test in order: joining, every answer and change, every
  * exit and return, every location check (each try at Begin, refused ones too,
- * with a map), submitting - with a search and a Filter button above it.
+ * with a map), submitting - with a search and a Filter button above it (its
+ * funnel alone; "Location checks" narrows it to where they were).
  * `bare` leaves out its own fold-away heading, where the page around it
  * already says what it is (the student's window); `extra` sits at the end of
  * the search line (the download).
@@ -134,7 +138,7 @@ export function ActivityLog({ entries, bare = false, extra = null }) {
           <Search size={15} aria-hidden="true"/>
           <input className="text-input" type="search" name="log-search" placeholder="Search the log" aria-label="Search the log" value={query} onChange={(event) => setQuery(event.target.value)}/>
         </label>
-        <FilterMenu groups={LOG_GROUPS} rows={entries} selected={filters} onChange={setFilters} icons={LOG_ICONS} title="Filter the log" allLabel="Everything"/>
+        <FilterMenu groups={LOG_GROUPS} rows={entries} selected={filters} onChange={setFilters} icons={LOG_ICONS} title="Filter the log" allLabel="Everything" iconOnly/>
         <span className="activity-count">{narrowed ? `${shown.length} of ${entries.length}` : `${entries.length} events`}</span>
         {extra}
       </div>
@@ -243,6 +247,39 @@ function IntegrityReport({ integrity, location, activity = [] }) {
  * page (`analysisPath`, `readOnly`) it only shows. Their name opens them under
  * Users - except from Users itself (`linkPerson` false), where they already are.
  */
+/** How a section ended for this student (src/domain/sections.js sectionRecord). */
+const SECTION_ENDINGS = {
+  student: 'Moved on', time: 'Time ran out', missed: 'Missed - its time was over', submitted: 'Handed in from here',
+  open: 'Writing it now', waiting: 'Waiting for it to open'
+};
+
+/** Each section: marks, answers, and when it was entered and left, and how. */
+function SectionRecord({ sections }) {
+  return (
+    <section className="integrity-report">
+      <h2>Sections</h2>
+      <ul className="section-record">
+        {sections.map((section) => (
+          <li key={section.id}>
+            <div className="section-record-top">
+              <strong>{section.name}</strong>
+              <span>
+                {section.ungraded ? `${section.score} / ${section.totalMarks} so far` : `${section.score} / ${section.totalMarks}`}
+                {' · '}{section.answered} of {section.answerLimit ? `${section.answerLimit} (answer any)` : section.questions} answered
+              </span>
+            </div>
+            <div className="section-record-when">
+              {section.enteredAt ? `Entered ${clockTime(section.enteredAt)}` : section.how ? 'Not entered' : 'Not reached'}
+              {section.finishedAt && ` · left ${clockTime(section.finishedAt)}`}
+              {SECTION_ENDINGS[section.how] && <span className={`section-record-how is-${section.how}`}>{SECTION_ENDINGS[section.how]}</span>}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function StudentAnalysisModal({ code, registration, onClose, onSaved, showToast, analysisPath = null, readOnly = false, showIntegrity = true, linkPerson = true }) {
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState('');
@@ -313,6 +350,8 @@ export function StudentAnalysisModal({ code, registration, onClose, onSaved, sho
         ['Answered', data.attempt ? `${data.attempt.answered} / ${data.attempt.questions ?? data.attempt.total}` : '—'],
         ['Time taken', typeof data.attempt?.timeTakenSeconds === 'number' ? durationLabel(data.attempt.timeTakenSeconds) : '—']
       ]}/>
+
+      {data.sections?.length > 0 && <SectionRecord sections={data.sections}/>}
 
       {showIntegrity && <IntegrityReport integrity={data.integrity} location={data.location} activity={data.activity || []}/>}
 

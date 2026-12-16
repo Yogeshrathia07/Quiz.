@@ -26,9 +26,10 @@ const UNITS = [{ id: 'min', label: 'min', minutes: 1 }, { id: 'h', label: 'h', m
  * number, minutes or hours, Add. Switching between minutes and hours keeps
  * the number as typed: 15 min becomes 15 h, never 0.25 h, so what is shown is
  * what is added. Add counts from the time chosen, or - with none yet - from
- * `addFrom()` (the start, for an end) or now.
+ * `addFrom()` (the start, for an end) or now. `adder={false}`: the date box
+ * alone, for a form where days ahead are picked from the calendar anyway.
  */
-export function DateTimeField({ id, label, value, onChange, showNow = false, addFrom = null, defaultAmount = 15 }) {
+export function DateTimeField({ id, label, value, onChange, showNow = false, addFrom = null, defaultAmount = 15, adder = true }) {
   const [amount, setAmount] = useState(defaultAmount);
   const [unit, setUnit] = useState('min');
   const past = valid(value) && new Date(value).getTime() < Date.now() - 60_000;
@@ -44,7 +45,7 @@ export function DateTimeField({ id, label, value, onChange, showNow = false, add
       <input id={id} name={id} aria-label={label} className="text-input datetime-input" type="datetime-local" required value={value}
         onChange={(event) => onChange(event.target.value)}/>
       {showNow && <button type="button" className="datetime-now" onClick={() => onChange(nowValue())}>Now</button>}
-      <div className="time-adder" role="group" aria-label={`Add time to the ${label.toLowerCase()}`}>
+      {adder && <div className="time-adder" role="group" aria-label={`Add time to the ${label.toLowerCase()}`}>
         <input className="time-adder-amount" type="number" inputMode="numeric" min="1" max="999" aria-label="How much to add" value={amount}
           onChange={(event) => setAmount(event.target.value === '' ? '' : Math.min(999, Math.max(1, Math.round(Number(event.target.value) || 1))))}
           // Enter adds the time here; it never sends the whole form.
@@ -58,7 +59,7 @@ export function DateTimeField({ id, label, value, onChange, showNow = false, add
         <button type="button" className="time-adder-add" onClick={add} disabled={!(Number(amount) >= 1)}>
           <Plus size={14} strokeWidth={2.75} aria-hidden="true"/>Add
         </button>
-      </div>
+      </div>}
       {past && <p className="help is-warning">{label} is in the past.</p>}
     </div>
   );

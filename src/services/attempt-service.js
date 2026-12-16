@@ -1,18 +1,23 @@
+import { ObjectId } from 'mongodb';
 import { config } from '../config.js';
 import { paperHasImages, questionHasImage, shownGraceMs } from '../domain/question-image.js';
-import { registrations, tests } from '../db/index.js';
+import { answerFiles, bucketFiles, registrations, tests } from '../db/index.js';
+import { receiveIntoBucket, removeFromBucket } from '../lib/upload-stream.js';
+import { cleanFileName } from '../domain/classroom.js';
+import { fileTypeOf, refusalOf } from '../domain/file-types.js';
+import { answerFileView } from '../domain/answer-files.js';
 import { PublicTestError } from '../lib/errors.js';
 import { asInteger, hash, hmac, randomId, stableSort } from '../lib/crypto.js';
 import { currentMs, dateMs, now } from '../lib/time.js';
 import { activeQuestions, questionType, selectedAttemptQuestions } from '../domain/question-bank.js';
 import { attemptView, paperQuestion } from '../domain/presenters.js';
 import { AHEAD_COUNT, KEY_EARLY_MS, questionKey, sealQuestion } from '../domain/paper-seal.js';
-import { TIME_OVER_MESSAGE, acceptsAttemptAnswers, isAttemptTimeOver, isPerStudent, isTimeOver } from '../domain/attempt-rules.js';
+import { TIME_OVER_MESSAGE, acceptsAttemptAnswers, isAnswered, isAttemptTimeOver, isPerStudent, isTimeOver } from '../domain/attempt-rules.js';
 import { MAX_EVENTS, RETIRED_FLAGS, emptyIntegrity, flagReason, leaveReason, locksOnViolation, violationActionOf, warningsBeforeLockOf } from '../domain/integrity.js';
 import { ANSWER_LOG_MAX, TYPING_MERGE_MS } from '../domain/activity.js';
 import { automaticMarks, earnedMarks, paperMarks, paperScore, pendingMarks, questionMarks } from '../domain/marks.js';
 import {
-  adminEmail, attemptContext, hasRegistrationCookie, preparedPaperOf, registrationFor, requireRegistration, requireTestForStudent,
+  adminEmail, attemptContext, hasRegistrationCookie, preparedPaperOf, registrationFor, requireOwnedRegistration, requireRegistration, requireTestForStudent,
   serializePaperWrite, updateAttemptWhere, updateRegistration
 } from '../data/test-repository.js';
 import { ENTRY_LOG_MAX, coordinate, distanceMeters, entryRecord } from '../domain/location-log.js';
@@ -27,6 +32,10 @@ import {
 import { lateAnswerDeadline, lateAnswerRecord } from '../domain/late-answers.js';
 import { resultsFrozen } from '../domain/freeze.js';
 import { feedbackView, readFeedback } from '../domain/feedback.js';
+import {
+  EARLY_SECTION_END_MS, MAX_MOVES, SECTION_GRACE_MS, answerLimitFor, answerLimitProblem, firstSectionState, hasSections, openSection, opensAtMs, resolveSections,
+  sectionEndMs, sectionStateOf, sectionsInOrder, sectionsOf, takesAnswerInSection
+} from '../domain/sections.js';
 
 // Faculty have no SAP ID, so their paper is seeded from their email instead.
 const attemptSeed = (test, registration) => hmac(`${test.code}:${registration.sapId || registration.collegeEmail}`, config.sessionSecret);
@@ -54,9 +63,13 @@ function paperQuestions(test, registration, seed) {
  * (preparePaper).
  */
 export const paperBasis = (test, registration) => hash(JSON.stringify([
-  activeQuestions(test).map((question) => [question.id, questionType(question), (question.options || []).length]),
+  activeQuestions(test).map((question) => (hasSections(test)
+    ? [question.id, questionType(question), (question.options || []).length, question.sectionId ?? null]
+    : [question.id, questionType(question), (question.options || []).length])),
   test.questionMix || null, test.questionCount ?? null, test.questionDraw || null, Boolean(test.shuffleQuestions),
-  attemptSeed(test, registration)
+  attemptSeed(test, registration),
+  // Sections draw their own questions (domain/sections.js); a test without them hashes as it always did.
+  ...(hasSections(test) ? [sectionsOf(test).map((section) => [section.id, section.mix])] : [])
 ])).slice(0, 24);
 
 /**
@@ -104,7 +117,9 @@ export function buildAttempt(existingId, test, registration, prepared = null) {
     // the paper is on screen (markShown), as strict timing's questions do.
     clockSentAt: isPerStudent(test) ? startedAt : null,
     // Strict timing: which question is open and since when - see domain/strict-timing.js.
-    ...(isStrict(test) ? { strict: emptyStrictState(startedAt) } : {})
+    ...(isStrict(test) ? { strict: emptyStrictState(startedAt) } : {}),
+    // Sections one at a time: which is open and since when - see domain/sections.js.
+    ...(sectionsInOrder(test) ? { sections: firstSectionState(test, startedAt) } : {})
   };
 }
 
@@ -167,7 +182,7 @@ export function locationReading(raw, check, at, trigger) {
  * Begin is kept as well, refused or not, with where the device said it was
  * (keepEntry): the teacher sees from where they tried to get in.
  */
-const LOCATION_PROBLEMS = ['denied', 'inapp', 'unavailable', 'timeout', 'insecure', 'unsupported', 'imprecise'];
+const LOCATION_PROBLEMS = ['denied', 'unanswered', 'inapp', 'unavailable', 'timeout', 'insecure', 'unsupported', 'imprecise'];
 const locationProblemOf = (raw) => ({
   reason: LOCATION_PROBLEMS.includes(raw?.locationProblem?.reason) ? raw.locationProblem.reason : 'unknown',
   // Whether the browser showed the question at all (false: refused at once).
@@ -337,9 +352,58 @@ async function syncStrict(test, registration, attempt, atMs = Date.now()) {
   return fresh;
 }
 
+/**
+ * Sections one at a time: closes the open section if its time ran out since
+ * the last look, opens the next one - or the one whose clock start has come -
+ * and writes that back, only if nobody else moved the paper meanwhile. The
+ * last section closing hands the paper in. Returns the attempt as it stands.
+ */
+async function syncSections(test, registration, attempt, atMs = Date.now()) {
+  if (!sectionsInOrder(test) || !attempt || attempt.status !== 'in_progress' || attempt.isLocked) return attempt;
+  const state = resolveSections(test, attempt, atMs);
+  if (!state.changed) return attempt;
+  const stored = sectionStateOf(attempt);
+  const log = [...(stored.log || []), ...state.closed];
+  // The whole (small) state at once, over the state that was read: index and entry together say where the paper was.
+  const expect = attempt.sections
+    ? { id: attempt.id, status: 'in_progress', 'sections.index': stored.index, 'sections.enteredAt': stored.enteredAt ?? null }
+    : { id: attempt.id, status: 'in_progress', sections: null };
+  // A forward-only section's place and moves: kept; a section newly reached starts at its first question.
+  const sections = { index: state.index, enteredAt: state.enteredAt, extraAt: state.extraAt, log, at: state.at, moves: stored.moves || [] };
+  const applied = await updateAttemptWhere(test.code, registration.id, expect, { $set: { sections } });
+  const fresh = applied ? { ...attempt, sections } : (await attemptContext(attempt.id))?.attempt || attempt;
+  if (applied && state.done) return finalizeAttempt(test, registration, fresh, { by: 'time' });
+  return fresh;
+}
+
+/** A forward-only section's place, as a write expects it: 0 matches a paper begun before places were kept. */
+const placeExpect = (at) => ((Number(at) || 0) === 0 ? { $in: [0, null] } : Number(at));
+
+/**
+ * Sections one at a time: what a write must still find to land - the same
+ * section open and, in a forward-only one, the same question open.
+ */
+function sectionGuard(test, attempt) {
+  const state = sectionStateOf(attempt);
+  return { 'sections.index': state.index, ...(openSection(test, attempt)?.forward ? { 'sections.at': placeExpect(state.at) } : {}) };
+}
+
+/**
+ * A forward-only section: why a question in it other than the open one takes
+ * no answer - left behind (final), or not reached yet. Null for any other.
+ */
+function forwardRefusal(test, attempt, questionId) {
+  const open = openSection(test, attempt);
+  const position = open?.forward ? open.questionIds.indexOf(questionId) : -1;
+  if (position === -1 || position === open.at) return null;
+  return position < open.at
+    ? new PublicTestError(409, 'You moved on from that question, so its answer is final.', 'QUESTION_LEFT')
+    : new PublicTestError(409, 'That question is not open yet.', 'QUESTION_AHEAD');
+}
+
 /** The paper as this student sees it, including where the venue check stands. */
 async function studentView(test, registration, attempt) {
-  const current = await syncStrict(test, registration, attempt);
+  const current = await syncSections(test, registration, await syncStrict(test, registration, attempt));
   return attemptView(test, current, currentMs(), { venue: venueClosed(test, registration, current) });
 }
 
@@ -605,6 +669,8 @@ export async function recordLocationCheck(req, attemptId, raw = {}) {
 }
 
 function readAnswerPayload(question, assigned, raw) {
+  // Answered with files, sent one by one through their own route (addAnswerFile below).
+  if (question.upload) throw new PublicTestError(400, 'This question is answered with a file. Add it with the question\'s upload button.');
   if (question.manualGrading) {
     const answerText = String(raw.answerText ?? '').trim();
     if (answerText.length > 4000) throw new PublicTestError(400, 'Short answers must be 4,000 characters or fewer.');
@@ -677,10 +743,36 @@ async function writeAnswer(test, registration, owned, raw) {
     }
   }
   const strictIndex = strictOpen ? strictOpen.index : null;
-  const attempt = strictOpen ? strictOpen.attempt : checked;
+  let attempt = strictOpen ? strictOpen.attempt : checked;
+  // Sections one at a time: only the open section's questions, while its time
+  // (and a moment's grace) lasts. One closed while this device was offline may
+  // still take the answer made in it (late-answers.js).
+  let sectionIndex = null;
+  let guard = null;
+  if (sectionsInOrder(test)) {
+    const synced = await syncSections(test, registration, attempt);
+    if (synced.status === 'submitted') return (await takeLateAnswer(test, registration, owned, synced, raw)) || synced;
+    if (!takesAnswerInSection(test, synced, questionId)) {
+      const late = await takeLateAnswer(test, registration, owned, synced, raw);
+      if (late) return late;
+      // Forward only: a question left behind (or not reached yet) is not this one.
+      const refusal = forwardRefusal(test, synced, questionId);
+      if (refusal) throw refusal;
+      throw new PublicTestError(409, 'That section is closed - the paper has moved on.', 'SECTION_CLOSED');
+    }
+    sectionIndex = sectionStateOf(synced).index;
+    guard = sectionGuard(test, synced);
+    attempt = synced;
+  }
 
   const { answerText, selectedOptions } = readAnswerPayload(question, assigned, raw || {});
   const hasContent = question.manualGrading ? answerText.length > 0 : selectedOptions.length > 0;
+  // "Answer any N" in its section (domain/sections.js): checked now, and again
+  // in the write's turn below, so two answers sent at once cannot both get in.
+  const limitProblem = answerLimitProblem(test, attempt, questionId, hasContent);
+  if (limitProblem) throw new PublicTestError(409, limitProblem, 'ANSWER_LIMIT');
+  const recheckLimit = Boolean(limitProblem === null && hasContent && answerLimitFor(test, questionId))
+    && !isAnswered((attempt.answers || []).find((entry) => entry.questionId === questionId));
   // Clearing a selection before the deadline returns the question to "blank",
   // so it stays answerable once the deadline passes.
   const answeredAt = hasContent ? now() : null;
@@ -691,6 +783,8 @@ async function writeAnswer(test, registration, owned, raw) {
   const expect = { id: attempt.id, status: 'in_progress', isLocked: { $ne: true } };
   // Strict timing: and only while this question is still the open one.
   if (strictIndex !== null) expect['strict.index'] = strictIndex;
+  // Sections one at a time: and only while its section (forward only: its question) is still the open one.
+  if (guard) Object.assign(expect, guard);
   // The activity report's entry rides in the same write. A short answer
   // autosaves while it is typed, so saves close together make one entry.
   const lastLogged = (attempt.answerLog || []).at(-1);
@@ -710,8 +804,15 @@ async function writeAnswer(test, registration, owned, raw) {
     }], $slice: -ANSWER_LOG_MAX } };
   }
   // Takes its turn with an edit rewriting this paper (see serializePaperWrite).
-  const applied = await serializePaperWrite(test.code, registration.id,
-    () => updateAttemptWhere(test.code, registration.id, expect, update, { arrayFilters: [{ 'ans.questionId': questionId }] }));
+  const applied = await serializePaperWrite(test.code, registration.id, async () => {
+    if (recheckLimit) {
+      // The answers as they are now, in this paper's turn: another answer may have landed since they were read.
+      const stored = await registrations().findOne({ testCode: test.code, id: registration.id }, { projection: { _id: 0, 'attempt.answers.questionId': 1, 'attempt.answers.answeredAt': 1 } });
+      const problem = answerLimitProblem(test, { ...attempt, answers: stored?.attempt?.answers || [] }, questionId, true);
+      if (problem) throw new PublicTestError(409, problem, 'ANSWER_LIMIT');
+    }
+    return updateAttemptWhere(test.code, registration.id, expect, update, { arrayFilters: [{ 'ans.questionId': questionId }] });
+  });
 
   if (!applied) {
     const latest = (await attemptContext(attempt.id))?.attempt;
@@ -721,6 +822,11 @@ async function writeAnswer(test, registration, owned, raw) {
     if (strictIndex !== null && (latest.strict?.index ?? 0) !== strictIndex) {
       throw new PublicTestError(409, 'That question is closed — the paper has moved on to the next one.', 'QUESTION_CLOSED');
     }
+    if (sectionIndex !== null && sectionStateOf(latest).index !== sectionIndex) {
+      throw new PublicTestError(409, 'That section is closed - the paper has moved on.', 'SECTION_CLOSED');
+    }
+    const refusal = guard ? forwardRefusal(test, latest, questionId) : null;
+    if (refusal) throw refusal;
     throw new PublicTestError(409, 'Your answer could not be saved. Try again.');
   }
   const answers = (attempt.answers || []).map((entry) => entry.questionId === questionId
@@ -766,6 +872,8 @@ async function takeLateAnswer(test, registration, owned, current, raw) {
   if (stored.late && stored.answerText === answerText && JSON.stringify(stored.selectedOptions || []) === JSON.stringify(selectedOptions)) return current;
 
   const hasContent = question.manualGrading ? answerText.length > 0 : selectedOptions.length > 0;
+  // Past its section's "answer any N" (domain/sections.js): refused, late or not.
+  if (answerLimitProblem(test, current, questionId, hasContent)) return null;
   const late = { madeAt: record.madeAt, arrivedAt: record.arrivedAt };
   const set = {
     'answers.$[ans].selectedOptions': selectedOptions,
@@ -975,6 +1083,99 @@ export async function goToQuestion(req, attemptId, raw = {}) {
 }
 
 /**
+ * Sections one at a time (domain/sections.js): the student is done with the
+ * open section - they pressed Next section and said yes, or its time ran out
+ * on their screen (`auto`). `sectionId` says which one they meant, so a
+ * repeated or late request never closes a section they have not sat. The
+ * next section opens now - or waits for its clock start. Leaving the last
+ * section hands the paper in (the page uses Submit for that; this is its
+ * time running out). Answers go before the move: the page sends them first.
+ */
+export async function nextSection(req, attemptId, raw = {}) {
+  const { test, registration, attempt: owned } = await ownedAttempt(req, attemptId);
+  if (!sectionsInOrder(test)) throw new PublicTestError(409, 'This test lets you move between its sections freely.', 'NOT_IN_ORDER');
+  if (owned.pausedAt && owned.status !== 'submitted') throw new PublicTestError(423, PAUSED_MESSAGE, 'PAUSED');
+  const checked = await checkIn(test, registration, owned);
+  if (checked.status === 'submitted') return studentView(test, registration, checked);
+  requireWritableAttempt(checked);
+  const attempt = await syncSections(test, registration, await syncStrict(test, registration, checked));
+  if (attempt.status === 'submitted') return studentView(test, registration, attempt);
+
+  const list = sectionsOf(test);
+  const state = sectionStateOf(attempt);
+  const section = list[state.index];
+  // Already moved on (a double tap, or the clock got there first), or still waiting for its start.
+  if (!section || !state.enteredAt || section.id !== asInteger(raw.sectionId, 1, Number.MAX_SAFE_INTEGER)) return studentView(test, registration, attempt);
+  const atMs = Date.now();
+  const endMs = sectionEndMs(test, attempt, atMs, state);
+  const timeUp = atMs >= endMs - EARLY_SECTION_END_MS;
+  // Moved by the device because time ran out on its screen, while the server
+  // still has time on it (given back for an outage, say): it carries on there.
+  if (raw.auto === true && !timeUp) throw new PublicTestError(409, 'There is still time in this section.', 'SECTION_OPEN');
+  const closedAt = new Date(timeUp ? Math.min(atMs, endMs) : atMs);
+  const closing = { sectionId: section.id, enteredAt: new Date(state.enteredAt), closedAt, how: timeUp ? 'time' : 'student' };
+  const nextIndex = state.index + 1;
+  const done = nextIndex >= list.length;
+  // The next section opens now - unless its clock start is still to come, when the student waits for it.
+  const opensNow = !done && atMs >= opensAtMs(list[nextIndex]);
+  const moved = { index: nextIndex, enteredAt: opensNow ? new Date(atMs) : null, extraAt: opensNow ? Number(attempt.extraMs) || 0 : null };
+  const applied = await updateAttemptWhere(test.code, registration.id,
+    { id: attempt.id, status: 'in_progress', 'sections.index': state.index, 'sections.enteredAt': state.enteredAt }, {
+      $set: { 'sections.index': moved.index, 'sections.enteredAt': moved.enteredAt, 'sections.extraAt': moved.extraAt, 'sections.at': 0 },
+      $push: { 'sections.log': closing }
+    });
+  const fresh = applied
+    ? { ...attempt, sections: { ...state, ...moved, at: 0, log: [...(state.log || []), closing] } }
+    : (await attemptContext(attempt.id))?.attempt || attempt;
+  if (applied && done) {
+    return studentView(test, registration, await finalizeAttempt(test, registration, fresh, { by: timeUp ? 'time' : 'student' }));
+  }
+  return studentView(test, registration, fresh);
+}
+
+/**
+ * A forward-only section (domain/sections.js): the student leaves the open
+ * question for the next one in the section. `sectionId` and `at` say which
+ * question they meant to leave, so a repeated or late tap never skips one.
+ * The question left is final from now on; the move goes in the Log. The
+ * section's last question has no next: Next section (or Submit) leaves it.
+ * Answers go before the move: the page sends them first.
+ */
+export async function nextQuestionInSection(req, attemptId, raw = {}) {
+  const { test, registration, attempt: owned } = await ownedAttempt(req, attemptId);
+  if (!sectionsInOrder(test)) throw new PublicTestError(409, 'This test lets you move between its questions freely.', 'NOT_IN_ORDER');
+  if (owned.pausedAt && owned.status !== 'submitted') throw new PublicTestError(423, PAUSED_MESSAGE, 'PAUSED');
+  const checked = await checkIn(test, registration, owned);
+  if (checked.status === 'submitted') return studentView(test, registration, checked);
+  requireWritableAttempt(checked);
+  const attempt = await syncSections(test, registration, await syncStrict(test, registration, checked));
+  if (attempt.status === 'submitted') return studentView(test, registration, attempt);
+
+  const atMs = Date.now();
+  const open = openSection(test, attempt, atMs);
+  const leaving = asInteger(raw.at, 0, Number.MAX_SAFE_INTEGER);
+  // Moved on already (a double tap, the clock), or not the question they meant: the paper as it is.
+  if (!open || open.section.id !== asInteger(raw.sectionId, 1, Number.MAX_SAFE_INTEGER) || leaving !== open.at) return studentView(test, registration, attempt);
+  if (!open.forward) throw new PublicTestError(409, 'This section lets you move between its questions freely.', 'NOT_FORWARD');
+  if (open.at >= open.questionIds.length - 1) throw new PublicTestError(409, 'This is the last question of the section.', 'LAST_QUESTION');
+  // Its time is over: the section closes on the next look, not a move.
+  if (atMs >= open.endMs + SECTION_GRACE_MS) return studentView(test, registration, attempt);
+  const state = sectionStateOf(attempt);
+  const move = { sectionId: open.section.id, questionId: open.current, at: new Date(atMs) };
+  const applied = await updateAttemptWhere(test.code, registration.id, {
+    id: attempt.id, status: 'in_progress', isLocked: { $ne: true },
+    'sections.index': state.index, 'sections.enteredAt': state.enteredAt, 'sections.at': placeExpect(state.at)
+  }, {
+    $set: { 'sections.at': open.at + 1 },
+    $push: { 'sections.moves': { $each: [move], $slice: -MAX_MOVES } }
+  });
+  const fresh = applied
+    ? { ...attempt, sections: { ...state, at: open.at + 1, moves: [...(state.moves || []), move].slice(-MAX_MOVES) } }
+    : (await attemptContext(attempt.id))?.attempt || attempt;
+  return studentView(test, registration, fresh);
+}
+
+/**
  * Whether questions travel ahead sealed (domain/paper-seal.js): a timer on each
  * question, so a change that comes because time ran out comes at a moment the
  * server knows in advance - the end of the open question's time. With Next
@@ -1067,7 +1268,14 @@ export async function markShown(req, attemptId, raw = {}) {
   const set = {};
   if (raw.paper === true && checked.clockSentAt) {
     const start = clockStartOnShown(dateMs(checked.clockSentAt), dateMs(checked.startedAt), atMs, shownGraceMs(paperHasImages(test, checked)));
-    if (start !== null) set.startedAt = new Date(start);
+    if (start !== null) {
+      set.startedAt = new Date(start);
+      // The first section opened with the paper: its clock starts with it too.
+      const sections = checked.sections;
+      if (sections && sections.index === 0 && !(sections.log || []).length && sections.enteredAt && dateMs(sections.enteredAt) === dateMs(checked.startedAt)) {
+        set['sections.enteredAt'] = set.startedAt;
+      }
+    }
     set.clockSentAt = null;
     expect.clockSentAt = checked.clockSentAt;
   }
@@ -1483,6 +1691,19 @@ export const responsesAvailable = (test, attempt) => attempt?.status === 'submit
   && Boolean(test.isClosed) && resultRelease(test).released;
 
 /**
+ * A student whose registration the teacher rejected sees no marks and no
+ * answers of this test - on their Results page, in the download or by email -
+ * however the marks are released. Rejected after handing in, that is a
+ * cancelled result (the teacher's Cancel result): the paper stays, marked
+ * Cancelled, and is left out of every class figure (overview-service,
+ * spreadsheet). Approving them again (Restore result) shows everything.
+ */
+export const marksWithheld = (registration) => registration?.status === 'rejected';
+export const WITHHELD_MESSAGE = 'Your teacher cancelled your result for this test, so your marks are not shown. Speak to them if this is wrong.';
+/** What the student is told in place of their marks (resultSummary's shape). */
+export const withheldSummary = () => ({ released: false, releaseMode: 'rejected', message: WITHHELD_MESSAGE, canDownload: false });
+
+/**
  * What a student may see of a submitted attempt's marks: the score once the
  * test's release policy allows it and every short answer has been marked - or,
  * once the teacher has chosen to show marks before marking is finished
@@ -1543,4 +1764,252 @@ export async function saveFeedback(req, attemptId, raw = {}) {
     throw new PublicTestError(409, 'Your paper changed while you wrote this. Reload the page and send it again.', 'NOT_SUBMITTED');
   }
   return { feedback: feedbackView(feedback) };
+}
+
+/* ------------------------------------------------- file-upload answers */
+
+const ANSWER_UPLOAD_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const MB = 1024 * 1024;
+/** Uploads begun on a paper, kept so a file still on its way when the time ran out can be told from one sent after. */
+const FILE_INTENTS_MAX = 50;
+
+const decodeFileName = (value) => {
+  try { return decodeURIComponent(String(value || '')); } catch { return String(value || ''); }
+};
+
+/**
+ * Until when a file for this question may still come, if one still on its
+ * way may be taken at `atMs`; null when it may not. As a late answer's
+ * (domain/late-answers.js) - and, under strict timing, a file picked on a
+ * question the student then moved on from belongs to that question.
+ */
+function fileDeadlineMs(test, attempt, questionId, atMs, lateMs) {
+  const deadline = lateAnswerDeadline(test, attempt, questionId, atMs, lateMs);
+  if (deadline !== null || !isStrict(test) || attempt?.status !== 'in_progress') return deadline;
+  const last = (attempt.strict?.log || []).findLast((entry) => entry.questionId === questionId);
+  if (!last?.closedAt) return null;
+  const endMs = dateMs(last.closedAt) + STRICT_GRACE_MS;
+  return atMs > endMs + lateMs ? null : endMs;
+}
+
+/**
+ * Whether a file that arrives after its time may still be taken - and when
+ * it counts as made: the server saw its upload begin before the time ran out
+ * (a big file on a slow phone), or the paper was offline across that moment
+ * and the device says it was picked before (as any late answer).
+ */
+function lateFileRecord(test, owned, current, questionId, uploadId, madeAtMs) {
+  const lateMs = (Number(config.lateAnswerMinutes) || 0) * 60_000;
+  if (!lateMs || !current) return null;
+  if (current.status === 'submitted' && resultsFrozen(test)) return null;
+  if (current.status === 'in_progress' && (current.isLocked || current.pausedAt)) return null;
+  const atMs = Date.now();
+  const deadlineMs = fileDeadlineMs(test, current, questionId, atMs, lateMs);
+  if (deadlineMs === null) return null;
+  const intent = (current.fileIntents || []).find((entry) => entry.uploadId === uploadId && entry.questionId === questionId);
+  if (intent && dateMs(intent.at) <= deadlineMs) return { madeAt: new Date(intent.at), arrivedAt: new Date(atMs) };
+  const record = lateAnswerRecord({
+    deadlineMs, madeAtMs, startedMs: dateMs(current.startedAt), lastSeenMs: owned.lastSeenAt ? dateMs(owned.lastSeenAt) : NaN, events: current.events || [], atMs
+  });
+  return record ? { madeAt: record.madeAt, arrivedAt: record.arrivedAt } : null;
+}
+
+/**
+ * Whether the paper takes a file for this question now, as it would any
+ * answer: `open` (noted as begun; under strict timing, only while its
+ * question is the open one), or not - then only a late file may come.
+ * Refused outright: what no answer gets past - a lock, a pause, the venue.
+ */
+async function openForFile(test, registration, owned, questionId, uploadId) {
+  if (owned.status === 'submitted') return { attempt: owned, open: false, strictIndex: null, sectionExpect: null };
+  const closed = venueClosed(test, registration, owned);
+  if (closed) throw new PublicTestError(403, 'You are away from the test venue, so files cannot be added. Go back to the venue - the paper opens again by itself.', 'VENUE_CLOSED');
+  const checked = await checkIn(test, registration, owned);
+  requireWritableAttempt(checked);
+  if (checked.status === 'submitted') return { attempt: checked, open: false, strictIndex: null, sectionExpect: null };
+  if (test.isClosed || (!checked.pausedAt && !acceptsAttemptAnswers(test, checked))) return { attempt: checked, open: false, strictIndex: null, sectionExpect: null };
+  if (checked.pausedAt) throw new PublicTestError(423, PAUSED_MESSAGE, 'PAUSED');
+  let attempt = checked;
+  let strictIndex = null;
+  if (isStrict(test)) {
+    try {
+      const strictOpen = await refuseUnlessOpenQuestion(test, registration, checked, questionId);
+      attempt = strictOpen.attempt;
+      strictIndex = strictOpen.index;
+    } catch (error) {
+      if (error?.code !== 'QUESTION_CLOSED') throw error;
+      return { attempt: (await attemptContext(checked.id))?.attempt || checked, open: false, strictIndex: null, sectionExpect: null };
+    }
+  }
+  // Sections one at a time: only while its section (forward only: its question) is the open one.
+  let sectionExpect = null;
+  if (sectionsInOrder(test)) {
+    attempt = await syncSections(test, registration, attempt);
+    if (attempt.status === 'submitted' || !takesAnswerInSection(test, attempt, questionId)) return { attempt, open: false, strictIndex: null, sectionExpect: null };
+    sectionExpect = sectionGuard(test, attempt);
+  }
+  // A first file for this question past its section's "answer any N".
+  if (uploadId && !filesOf(attempt, questionId).length) {
+    const problem = answerLimitProblem(test, attempt, questionId, true);
+    if (problem) throw new PublicTestError(409, problem, 'ANSWER_LIMIT');
+  }
+  // Noted before the file streams in: should the time run out while it does, the server saw it begin in time.
+  if (uploadId) {
+    await updateAttemptWhere(test.code, registration.id, { id: attempt.id, status: 'in_progress' },
+      { $push: { fileIntents: { $each: [{ uploadId, questionId, at: now() }], $slice: -FILE_INTENTS_MAX } } });
+  }
+  return { attempt, open: true, strictIndex, sectionExpect };
+}
+
+function fileQuestionOf(test, attempt, rawQuestionId) {
+  const questionId = asInteger(rawQuestionId, 1, Number.MAX_SAFE_INTEGER);
+  const assigned = (attempt.questions || []).find((entry) => entry.questionId === questionId);
+  const question = assigned && (test.questions || []).find((entry) => entry.id === questionId);
+  if (!question) throw new PublicTestError(404, 'That question is not on your paper.');
+  if (!question.upload) throw new PublicTestError(400, 'That question is not answered with a file.');
+  return { questionId, assigned, question };
+}
+
+const filesOf = (attempt, questionId) => ((attempt?.answers || []).find((entry) => entry.questionId === questionId)?.files || []);
+const filesReply = (attempt, questionId, extra = {}) => ({ questionId, files: filesOf(attempt, questionId).map(answerFileView), ...extra });
+
+/**
+ * One file into a file-upload question's answer, as the request's body.
+ * `uploadId` is the browser's own name for it: sent again after a dropped
+ * connection, it is the same file, never a second copy. Its kind and size
+ * are the question's to say; its bytes must be what it claims. A file still
+ * on its way when the time ran out is taken, marked late (lateFileRecord).
+ */
+export async function addAnswerFile(req, attemptId, rawQuestionId, uploadId) {
+  if (!ANSWER_UPLOAD_ID.test(String(uploadId || ''))) throw new PublicTestError(400, 'This upload has no name. Reload the page and try again.');
+  const { test, registration, attempt: owned } = await ownedAttempt(req, attemptId);
+  const { questionId, assigned, question } = fileQuestionOf(test, owned, rawQuestionId);
+  const already = filesOf(owned, questionId).find((file) => file.uploadId === uploadId);
+  if (already) return filesReply(owned, questionId, { duplicate: true, file: answerFileView(already) });
+  const madeAtMs = Number(req.headers?.['x-made-at']);
+  const window = await openForFile(test, registration, owned, questionId, uploadId);
+  let late = window.open ? null : lateFileRecord(test, owned, window.attempt, questionId, uploadId, madeAtMs);
+  if (!window.open && !late) {
+    if (test.isClosed) throw new PublicTestError(409, 'This test is closed, so files can no longer be added.', 'TIME_OVER');
+    if (sectionsInOrder(test) && window.attempt.status === 'in_progress') {
+      const refusal = forwardRefusal(test, window.attempt, questionId);
+      if (refusal) throw refusal;
+      throw new PublicTestError(409, 'That section is closed - the paper has moved on.', 'SECTION_CLOSED');
+    }
+    throw new PublicTestError(409, isStrict(test) ? 'The time for this question is over.' : TIME_OVER_MESSAGE, isStrict(test) ? 'QUESTION_CLOSED' : 'TIME_OVER');
+  }
+  const { maxFiles, maxMB, accept } = question.upload;
+  if (filesOf(window.attempt, questionId).length >= maxFiles) {
+    throw new PublicTestError(409, `This question takes ${maxFiles} file${maxFiles === 1 ? '' : 's'}. Remove one to add another.`);
+  }
+  const name = cleanFileName(decodeFileName(req.headers?.['x-file-name']), 'answer');
+  const stored = await receiveIntoBucket(req, answerFiles(), {
+    filename: name,
+    metadata: { testCode: test.code, registrationId: registration.id, attemptId: owned.id, questionId, uploadId, attached: false },
+    maxBytes: maxMB * MB
+  });
+  const detected = fileTypeOf({ declared: String(req.headers?.['x-file-type'] || ''), name, head: stored.head, tail: stored.tail, size: stored.bytes, kinds: accept });
+  if (!detected.type) {
+    await removeFromBucket(answerFiles(), stored.id);
+    throw new PublicTestError(415, refusalOf(detected.problem, accept));
+  }
+  const number = assigned.questionIndex + 1;
+  const attach = (current, record, strictIndex, sectionExpect = null) => {
+    const at = now();
+    const file = { id: String(stored.id), uploadId, name, type: detected.type, bytes: stored.bytes, sha256: stored.sha256, uploadedAt: at, ...(record ? { late: record } : {}) };
+    // Room for it, and not this upload already - in the write itself, so two at once never both get in.
+    const room = { $elemMatch: { questionId, 'files.uploadId': { $ne: uploadId }, [`files.${maxFiles - 1}`]: { $exists: false } } };
+    const expect = record
+      ? { id: current.id, status: current.status, ...(current.status === 'in_progress' ? { isLocked: { $ne: true } } : {}), answers: room }
+      : {
+        id: current.id, status: 'in_progress', isLocked: { $ne: true }, ...(strictIndex !== null ? { 'strict.index': strictIndex } : {}),
+        ...(sectionExpect || {}), answers: room
+      };
+    const set = { 'answers.$[ans].answeredAt': record ? record.madeAt : at };
+    // Arriving after the paper was handed in: marked by hand like any written answer, not left at the 0 a blank was given.
+    if (record && current.status === 'submitted') {
+      set['answers.$[ans].isCorrect'] = null;
+      set['answers.$[ans].marksOverride'] = false;
+    }
+    const push = {
+      'answers.$[ans].files': file,
+      answerLog: { $each: [{ questionId, at, selectedOptions: [], textLength: 0, file: name, cleared: false, ...(record ? { late: record } : {}) }], $slice: -ANSWER_LOG_MAX }
+    };
+    if (record) {
+      push.events = { $each: [{ type: 'late_answer', createdAt: at, durationMs: null, detail: `Q${number}`, note: `Q${number}: a file begun ${seconds(at.getTime() - record.madeAt.getTime())} s before it arrived` }], $slice: -MAX_EVENTS };
+    }
+    const update = { $push: push, $set: set, ...(record ? { $inc: { 'integrity.lateAnswers': 1 } } : {}) };
+    return serializePaperWrite(test.code, registration.id,
+      () => updateAttemptWhere(test.code, registration.id, expect, update, { arrayFilters: [{ 'ans.questionId': questionId }] }));
+  };
+  let applied = await attach(window.attempt, late, window.strictIndex, window.sectionExpect);
+  if (!applied) {
+    // Moved on meanwhile - handed in by the clock, the question closed: judged again, as late, on the paper as it now is.
+    const latest = (await attemptContext(owned.id))?.attempt;
+    const same = filesOf(latest, questionId).find((file) => file.uploadId === uploadId);
+    if (same) {
+      await removeFromBucket(answerFiles(), stored.id);
+      return filesReply(latest, questionId, { duplicate: true, file: answerFileView(same) });
+    }
+    late = latest ? lateFileRecord(test, owned, latest, questionId, uploadId, madeAtMs) : null;
+    if (late) applied = await attach(latest, late, null);
+    if (!applied) {
+      await removeFromBucket(answerFiles(), stored.id);
+      if (filesOf(latest, questionId).length >= maxFiles) throw new PublicTestError(409, 'This question already has all the files it takes. Remove one to add another.');
+      if (latest?.isLocked) requireWritableAttempt(latest);
+      throw new PublicTestError(409, 'Your file could not be added: the paper moved on while it was sending.', 'TIME_OVER');
+    }
+  }
+  await bucketFiles('answerFiles').updateOne({ _id: stored.id }, { $set: { 'metadata.attached': true } });
+  const latest = (await attemptContext(owned.id))?.attempt;
+  const added = filesOf(latest, questionId).find((entry) => entry.uploadId === uploadId);
+  return filesReply(latest, questionId, { duplicate: false, file: added ? answerFileView(added) : null, late: Boolean(late) });
+}
+
+/** Taking a file out of an answer, while the paper still takes answers (and, under strict timing, it is the open question). */
+export async function removeAnswerFile(req, attemptId, rawQuestionId, fileId) {
+  const { test, registration, attempt: owned } = await ownedAttempt(req, attemptId);
+  const { questionId } = fileQuestionOf(test, owned, rawQuestionId);
+  const window = await openForFile(test, registration, owned, questionId, null);
+  if (!window.open) throw new PublicTestError(409, TIME_OVER_MESSAGE, 'TIME_OVER');
+  const file = filesOf(window.attempt, questionId).find((entry) => entry.id === String(fileId));
+  if (!file) return filesReply(window.attempt, questionId);
+  const expect = {
+    id: window.attempt.id, status: 'in_progress', isLocked: { $ne: true }, ...(window.strictIndex !== null ? { 'strict.index': window.strictIndex } : {}),
+    ...(window.sectionExpect || {})
+  };
+  const applied = await serializePaperWrite(test.code, registration.id, () => updateAttemptWhere(test.code, registration.id, expect, {
+    $pull: { 'answers.$[ans].files': { id: file.id } },
+    $push: { answerLog: { $each: [{ questionId, at: now(), selectedOptions: [], textLength: 0, file: file.name, cleared: true }], $slice: -ANSWER_LOG_MAX } }
+  }, { arrayFilters: [{ 'ans.questionId': questionId }] }));
+  if (!applied) throw new PublicTestError(409, 'Your paper moved on before the file could be removed.', 'TIME_OVER');
+  // The last file gone: the question is unanswered again.
+  await updateAttemptWhere(test.code, registration.id, { id: window.attempt.id, answers: { $elemMatch: { questionId, files: { $size: 0 } } } },
+    { $set: { 'answers.$[ans].answeredAt': null } }, { arrayFilters: [{ 'ans.questionId': questionId }] });
+  await removeFromBucket(answerFiles(), new ObjectId(file.id));
+  return filesReply((await attemptContext(owned.id))?.attempt, questionId);
+}
+
+function fileIn(attempt, fileId) {
+  for (const answer of attempt?.answers || []) {
+    const file = (answer.files || []).find((entry) => entry.id === String(fileId));
+    if (file) return file;
+  }
+  return null;
+}
+
+/** A file in the student's own answer, to look at again. */
+export async function answerFileForStudent(req, attemptId, fileId) {
+  const { attempt } = await ownedAttempt(req, attemptId);
+  const file = fileIn(attempt, fileId);
+  if (!file) throw new PublicTestError(404, 'This file is no longer in your answer.');
+  return { file, stream: answerFiles().openDownloadStream(new ObjectId(file.id)) };
+}
+
+/** A file in a student's answer, for the test's teacher to mark. */
+export async function answerFileForTeacher(req, code, registrationId, fileId) {
+  const { registration } = await requireOwnedRegistration(req, code, registrationId);
+  const file = fileIn(registration.attempt, fileId);
+  if (!file) throw new PublicTestError(404, 'This file is no longer in the answer.');
+  return { file, stream: answerFiles().openDownloadStream(new ObjectId(file.id)) };
 }

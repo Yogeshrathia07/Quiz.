@@ -7,7 +7,7 @@ import { studentResponseData, timeTakenSeconds } from '../domain/presenters.js';
 import { integrityRecord } from '../domain/integrity.js';
 import { paperMarks, paperScore } from '../domain/marks.js';
 import { STUDENT_SEATS, serializeTestWrite, testsForEmail } from '../data/test-repository.js';
-import { pendingManualCount, responsesAvailable } from './attempt-service.js';
+import { marksWithheld, pendingManualCount, responsesAvailable } from './attempt-service.js';
 
 /**
  * The Users page: every account, plus the blocked list, which is kept apart
@@ -137,7 +137,7 @@ export async function userDetail(rawEmail) {
         score: submitted ? paperScore(attempt) : null,
         pendingManual: submitted ? pendingManualCount(test, attempt) : 0,
         testClosed: Boolean(test.isClosed),
-        visibleToStudent: submitted && responsesAvailable(test, attempt)
+        visibleToStudent: submitted && responsesAvailable(test, attempt) && !marksWithheld(registration)
       };
     }))
   };

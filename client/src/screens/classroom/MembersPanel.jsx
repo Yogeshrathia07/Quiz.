@@ -7,7 +7,7 @@ import { applyFilters, sortBy } from '../../lib/filters.js';
 import { ActionMenu } from '../../components/ActionMenu.jsx';
 import { ConfirmDialog } from '../../components/ConfirmDialog.jsx';
 import { FilterMenu } from '../../components/FilterMenu.jsx';
-import { Modal } from '../../components/Modal.jsx';
+import { AddStudentsDialog } from '../../components/AddStudentsDialog.jsx';
 import { PersonLink } from '../../components/PersonLink.jsx';
 import { Skeleton } from '../../components/Skeleton.jsx';
 import { plural } from '../../lib/classroom-paths.js';
@@ -43,7 +43,7 @@ const SORT_FIELDS = {
  * The class's people for its teacher: anyone waiting to be let in, and
  * everyone in the class with their attendance share and quizzes handed in.
  * The gear opens or closes joining; whether students wait for approval is set
- * in Edit classroom. Add students puts people in from a pasted list.
+ * in Edit classroom. Add students finds people by name, or takes a pasted list.
  */
 export function MembersPanel({ code, classroom, onChange, onSettings, showToast }) {
   const path = `/api/admin/classrooms/${encodeURIComponent(code)}/members`;
@@ -201,55 +201,10 @@ export function MembersPanel({ code, classroom, onChange, onSettings, showToast 
           They stop seeing the class and its material. You can bring them back from Filter → Left or removed.
         </ConfirmDialog>
       )}
-      {adding && <AddMembersDialog path={path} onClose={() => setAdding(false)} onAdded={async () => { await loadCached(path, { force: true }).catch(() => {}); await onChange(); }} showToast={showToast}/>}
+      {adding && (
+        <AddStudentsDialog path={path} existing={data.members.filter((member) => member.status === 'active').map((member) => member.email)} showToast={showToast}
+          onClose={() => setAdding(false)} onAdded={async () => { await loadCached(path, { force: true }).catch(() => {}); await onChange(); }}/>
+      )}
     </div>
-  );
-}
-
-/**
- * Students in at once from a list: college emails or 9-digit SAP IDs, one a
- * line or separated by commas - a column copied from a spreadsheet works.
- * What could not be added is listed back, never guessed.
- */
-function AddMembersDialog({ path, onClose, onAdded, showToast }) {
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState(null);
-  const add = async (event) => {
-    event.preventDefault();
-    setBusy(true);
-    try {
-      const reply = await post(path, { text });
-      setResult(reply);
-      await onAdded();
-      if (reply.added) showToast(`${plural(reply.added, 'student')} added.`, 'success');
-      if (!reply.notFound.length && !reply.notStudents.length && !reply.unreadable.length) onClose();
-      else setText('');
-    } catch (error) { showToast(error.message); } finally { setBusy(false); }
-  };
-  return (
-    <Modal onClose={onClose} label="Add students" className="cls-dialog">
-      <h2>Add students</h2>
-      <form className="cls-form" onSubmit={add}>
-        <label className="field-label" htmlFor="cls-add-list">College emails or SAP IDs</label>
-        <textarea id="cls-add-list" name="students" className="text-area cls-add-list" required spellCheck={false} autoCapitalize="none" value={text} onChange={(event) => setText(event.target.value)}
-          placeholder={'One a line, or separated by commas - for example\na student\'s college email\n590010001'}/>
-        <p className="help">They are in the class at once. A student without an account yet finds the class when they sign up. A SAP ID works once the student has given it on the portal.</p>
-        {result && (result.notFound.length > 0 || result.notStudents.length > 0 || result.unreadable.length > 0) && (
-          <div className="notice cls-add-result" role="status">
-            <strong>{plural(result.added, 'student')} added{result.already ? `, ${result.already} already in the class` : ''}. Not added:</strong>
-            <ul>
-              {result.notFound.length > 0 && <li>No student has given these SAP IDs yet: {result.notFound.join(', ')}</li>}
-              {result.notStudents.length > 0 && <li>Not student accounts: {result.notStudents.join(', ')}</li>}
-              {result.unreadable.length > 0 && <li>Not an email or SAP ID: {result.unreadable.join(', ')}</li>}
-            </ul>
-          </div>
-        )}
-        <div className="min-actions">
-          <button className="button button-quiet" type="button" onClick={onClose}>{result ? 'Done' : 'Cancel'}</button>
-          <button className="button button-primary" type="submit" disabled={busy || !text.trim()}>{busy ? 'Adding…' : 'Add students'}</button>
-        </div>
-      </form>
-    </Modal>
   );
 }

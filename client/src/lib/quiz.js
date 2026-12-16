@@ -18,7 +18,16 @@ export const QUESTION_LAYOUTS = [
  */
 export const ESTIMATE_SECONDS = { mcq: 60, msq: 60, short: 120 };
 
-export const newQuestion = () => ({ prompt: '', type: 'mcq', options: ['', '', '', ''], correctOptions: ['0'] });
+let rowKeys = 0;
+/**
+ * A question's key in the builder's list only, never sent to the server: its
+ * row keeps its own editor however the list is reordered (sections moved).
+ */
+export const rowKey = () => `q${Date.now().toString(36)}-${(rowKeys += 1).toString(36)}`;
+/** The questions, each with a row key (loaded from a saved test or a file, they have none yet). */
+export const withRowKeys = (questions) => questions.map((question) => (question.key ? question : { ...question, key: rowKey() }));
+
+export const newQuestion = () => ({ key: rowKey(), prompt: '', type: 'mcq', options: ['', '', '', ''], correctOptions: ['0'] });
 
 export const emptyMix = () => ({ mcq: 0, msq: 0, short: 0 });
 

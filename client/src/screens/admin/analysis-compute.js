@@ -294,6 +294,8 @@ export function compute(matrix, { selected, bins = 10, lo = 0, hi = 100, byMarks
     attempted: matrix.people?.began ?? students.length,
     absent: matrix.people?.absent ?? 0,
     writing: matrix.people?.writing ?? 0,
+    // Handed in, then cancelled by the teacher: left out of every figure here (overview-service matrixOf).
+    cancelled: matrix.people?.cancelled ?? 0,
     papers: students.length,
     inGroup: group.length,
     counted: counted.length,

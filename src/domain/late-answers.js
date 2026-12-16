@@ -1,6 +1,7 @@
 import { dateMs } from '../lib/time.js';
 import { attemptDeadlineMs } from './attempt-rules.js';
 import { STRICT_GRACE_MS, isStrict, openQuestionEndsAt, strictPaper } from './strict-timing.js';
+import { sectionAnswerDeadline } from './sections.js';
 
 /**
  * Answers that arrive late
@@ -66,7 +67,12 @@ export function lateAnswerDeadline(test, attempt, questionId, atMs, lateMs) {
     }
   }
 
-  const deadlineMs = Math.min(paperEndMs, questionEndMs);
+  // Sections one at a time: its section's close (domain/sections.js) - or never,
+  // for a section the student left on purpose or had not reached.
+  const sectionEndMs = sectionAnswerDeadline(test, attempt, questionId, atMs);
+  if (sectionEndMs === null) return null;
+
+  const deadlineMs = Math.min(paperEndMs, questionEndMs, sectionEndMs);
   if (!Number.isFinite(deadlineMs) || atMs > deadlineMs + lateMs) return null;
   return deadlineMs;
 }

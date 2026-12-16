@@ -98,7 +98,11 @@ export async function downloadFile(path, fallbackName, body) {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error || 'Could not download the spreadsheet.');
   }
-  const named = /filename="?([^";]+)"?/i.exec(response.headers.get('content-disposition') || '')?.[1];
+  const disposition = response.headers.get('content-disposition') || '';
+  // The server's name for it: the UTF-8 form (filename*=) when there is one, so a title in any script survives.
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  let named = /filename="?([^";]+)"?/i.exec(disposition)?.[1];
+  if (encoded) { try { named = decodeURIComponent(encoded); } catch { /* keep the plain one */ } }
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = url;

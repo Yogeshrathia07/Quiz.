@@ -6,11 +6,16 @@
   "type": "module",
   "scripts": {
     "build:client": "vite build --config client/vite.config.js",
-    "dev": "npm run build:client && node --watch src/server.js",
+    "dev": "npm run build:client && nodemon src/server.js",
     "dev:client": "vite --config client/vite.config.js",
-    "start": "npm run build:client && node src/server.js",
+    "start": "nodemon --config nodemon.start.json",
     "test:regression": "node scripts/regression-check.js && node scripts/classroom-check.js",
     "test:attendance": "node scripts/attendance-check.js",
+    "test:assignments": "node scripts/assignment-check.js",
+    "test:answer-files": "node scripts/answer-file-check.js",
+    "test:sections": "node scripts/sections-check.js",
+    "demo": "node scripts/demo.js",
+    "demo:data": "node scripts/demo-data.js",
     "test": "node --test \"tests/*.test.js\"",
     "lint:css": "stylelint \"client/src/styles/**/*.css\"",
     "audit": "node scripts/audit.js",
@@ -28,6 +33,7 @@
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.0",
     "@resvg/resvg-js": "2.6.2",
+    "archiver": "^5.3.2",
     "compression": "^1.8.2",
     "cookie-parser": "^1.4.7",
     "detectincognitojs": "^1.9.0",
@@ -45,6 +51,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^6.1.1",
+    "nodemon": "^3.1.14",
     "stylelint": "17.15.0",
     "vite": "^8.3.0"
   },

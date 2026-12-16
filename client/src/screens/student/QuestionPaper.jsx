@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RichText } from '../../components/RichText.jsx';
 import { QuestionImage } from '../../components/QuestionImage.jsx';
+import { FileAnswer } from './FileAnswer.jsx';
 
 const HINT = {
   mcq: 'Select one answer',
   msq: 'Select all that apply',
-  short: 'Type your answer'
+  short: 'Type your answer',
+  file: 'Add a photo of your answer, or a file'
 };
 const letter = (position) => String.fromCharCode(65 + position);
 
@@ -83,7 +85,7 @@ function SaveState({ question, connection = 'online' }) {
  * Mounted with `key={question.id}`, so the typed draft below belongs to exactly
  * one question and a background refresh can never overwrite it mid-sentence.
  */
-export function QuestionPaper({ question, total, onSave, flushRef, draftRef, connection, splitPanes = false }) {
+export function QuestionPaper({ question, total, onSave, flushRef, draftRef, connection, splitPanes = false, attemptId = null, onFiles, showProblem }) {
   const [answerText, setAnswerText] = useState(question.answerText);
   const box = useRef(null);
 
@@ -130,8 +132,10 @@ export function QuestionPaper({ question, total, onSave, flushRef, draftRef, con
     setAnswerText(value);
   };
 
+  // Held back by its section's "answer any N" (section-limits.js): nothing taken until another answer there is cleared.
+  const held = Boolean(question.limitReached) && !question.answered;
   const toggleOption = (optionId) => {
-    if (question.locked) return;
+    if (question.locked || held) return;
     const current = new Set(question.selectedOptions);
     if (question.type === 'msq') {
       if (current.has(optionId)) current.delete(optionId);
@@ -145,8 +149,9 @@ export function QuestionPaper({ question, total, onSave, flushRef, draftRef, con
 
   // Clearing returns the question to blank. Before the end time that is
   // allowed; after it the server has made the answer final.
-  const hasAnswer = question.type === 'short' ? answerText.trim().length > 0 : question.selectedOptions.length > 0;
-  const canClear = hasAnswer && !question.locked;
+  const hasAnswer = question.type === 'short' ? answerText.trim().length > 0 : question.type === 'file' ? (question.files || []).length > 0 : question.selectedOptions.length > 0;
+  // A file answer's files are taken out one by one (FileAnswer).
+  const canClear = hasAnswer && !question.locked && question.type !== 'file';
   const clear = () => {
     if (!canClear) return;
     if (question.type === 'short') {
@@ -174,14 +179,22 @@ export function QuestionPaper({ question, total, onSave, flushRef, draftRef, con
         {question.image && <QuestionImage image={question.image} label={`Picture for question ${question.number}`}/>}
       </div>
       <div className="q-answer" id={splitPanes ? 'exam-answer-pane' : undefined}>
-        <p className="q-hint">{HINT[question.type]}</p>
+        {held ? (
+          <p className="q-limit-note" role="note">
+            {question.limitReached.name}: answer any {question.limitReached.limit}.{' '}
+            {/* Forward only: the answers given are final, so this one is left. */}
+            {question.limitReached.final ? 'You have answered that many, so move on.' : 'Clear one of your answers there to answer this one instead.'}
+          </p>
+        ) : <p className="q-hint">{HINT[question.type]}</p>}
 
-        {question.type === 'short' ? (
+        {question.type === 'file' ? (
+          <FileAnswer question={held ? { ...question, locked: true } : question} attemptId={attemptId} onFiles={(files) => onFiles?.(question.id, files)} showProblem={showProblem}/>
+        ) : question.type === 'short' ? (
           <textarea
             ref={box}
             className="q-text"
             value={answerText}
-            readOnly={question.locked}
+            readOnly={question.locked || held}
             onChange={(event) => changeText(event.target.value)}
             onBlur={flush}
             onFocus={(event) => {
@@ -190,7 +203,7 @@ export function QuestionPaper({ question, total, onSave, flushRef, draftRef, con
               // bring the answer back into view.
               for (const ms of [350, 750]) window.setTimeout(() => { if (document.activeElement === box) revealBox(box); }, ms);
             }}
-            placeholder={question.locked ? 'This answer is final.' : 'Your answer'}
+            placeholder={question.locked ? 'This answer is final.' : held ? 'Clear another answer in this section first.' : 'Your answer'}
           />
         ) : (
           <div className={`q-options${question.type === 'msq' ? ' is-multi' : ''}`}>
@@ -200,7 +213,7 @@ export function QuestionPaper({ question, total, onSave, flushRef, draftRef, con
                 <button
                   key={option.id}
                   type="button"
-                  disabled={question.locked}
+                  disabled={question.locked || held}
                   className={`q-option${selected ? ' is-selected' : ''}`}
                   aria-pressed={selected}
                   onClick={() => toggleOption(option.id)}

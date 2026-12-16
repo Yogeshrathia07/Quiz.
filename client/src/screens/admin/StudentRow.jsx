@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, Circle, CircleCheck, Clock, Copy, Download, ExternalLink, FileCheck2, Hourglass, IdCard, PenLine, Laptop, Lock, MapPin, MapPinOff, MonitorSmartphone, MoreVertical, Pause, Play, Repeat2, RotateCcw, Send, ShieldAlert, Smartphone, Tablet, Undo2, UserCheck, UserRound, UserX, WifiOff } from 'lucide-react';
+import { AlertTriangle, Circle, CircleCheck, Clock, Download, FileCheck2, FileX2, Hourglass, IdCard, PenLine, Laptop, Lock, MapPin, MapPinOff, MonitorSmartphone, MoreVertical, Pause, Play, Repeat2, RotateCcw, Send, ShieldAlert, Smartphone, Tablet, Undo2, UserCheck, UserRound, UserX, WifiOff } from 'lucide-react';
 import { prefetch, useCached } from '../../lib/cache.js';
 import { recordPath as recordAddress } from '../../lib/dashboard-paths.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.jsx';
 import { PersonLink } from '../../components/PersonLink.jsx';
-import { clockTime, copyText, dateTime, durationLabel, shortDateTime } from '../../lib/format.js';
+import { clockTime, durationLabel, shortDateTime } from '../../lib/format.js';
 import { downloadFile } from '../../lib/api.js';
 import { ActivityLog } from './modals/StudentAnalysisModal.jsx';
 import { ActionMenu } from '../../components/ActionMenu.jsx';
+import { InfoTip } from '../../components/InfoTip.jsx';
 import { isGuest, venueStatus } from './student-filters.js';
+import { mainSign } from './status-summary.js';
 
 const isFaculty = (registration) => registration.accountType === 'faculty';
 
@@ -72,6 +74,36 @@ export function Issue({ icon: Icon, tone = 'warn', label, children }) {
   );
 }
 
+/** A sign as data - its icon, colour and meaning, and the short text on it (2×, Guest) - so a row can choose one to show. */
+const sign = (id, icon, tone, label, text) => ({ id, icon, tone, label, text });
+
+/** A sign's chip, unnamed: for a list that says its meaning beside it. */
+const SignChip = ({ item }) => (
+  <span className={`issue is-${item.tone}${item.text ? '' : ' state-chip'}`} aria-hidden="true"><item.icon size={14}/>{item.text}</span>
+);
+
+/**
+ * A row's Status column: one sign - the most serious thing wrong, or where
+ * they are when nothing is (status-summary.js) - and, on a hover or a tap,
+ * a card with every sign and what it means.
+ */
+function StatusSummary({ name, list, states, signs }) {
+  const main = mainSign(states, signs);
+  if (!main) return null;
+  return (
+    <InfoTip
+      label={`${name}: ${main.label}. Show all their signs`}
+      triggerClass={`issue is-${main.tone} status-summary${main.text ? '' : ' state-chip'}`}
+      trigger={<><main.icon size={14} aria-hidden="true"/>{main.text}</>}
+    >
+      <p className="state-legend-title">{name}</p>
+      <ul className="state-legend status-summary-list">
+        {list.map((item) => <li key={item.id}><SignChip item={item}/>{item.label}</li>)}
+      </ul>
+    </InfoTip>
+  );
+}
+
 /**
  * Name and SAP ID on one line; the email waits in the details. The name opens
  * them under Users - except where a click on it must choose them (`link` false).
@@ -102,7 +134,9 @@ const STATES = {
   writing: { icon: PenLine, tone: 'info', label: 'Writing' },
   paused: { icon: Pause, tone: 'warn', label: 'Paused' },
   locked: { icon: Lock, tone: 'danger', label: 'Locked' },
-  submitted: { icon: FileCheck2, tone: 'ok', label: 'Submitted' }
+  submitted: { icon: FileCheck2, tone: 'ok', label: 'Submitted' },
+  // Handed in, then the teacher cancelled the result (Cancel result): hidden from them, out of the class figures.
+  cancelled: { icon: FileX2, tone: 'danger', label: 'Result cancelled' }
 };
 export const STATE_LEGEND = Object.entries(STATES);
 
@@ -126,8 +160,11 @@ const paperState = (registration) => (!registration.attemptStatus ? 'not_started
   : registration.attemptStatus === 'submitted' ? 'submitted'
     : registration.isPaused ? 'paused'
       : registration.isLocked ? 'locked' : 'writing');
-/** The one or two states a student is in: their request, and once let in, their paper. */
-export const statesOf = (registration) => (registration.status === 'approved' ? ['approved', paperState(registration)] : [registration.status]);
+/** Handed in, then turned away: the teacher cancelled their result. */
+export const resultCancelled = (registration) => registration.status === 'rejected' && registration.attemptStatus === 'submitted';
+/** The one or two states a student is in: their request, and once let in, their paper - or a cancelled result alone. */
+export const statesOf = (registration) => (registration.status === 'approved' ? ['approved', paperState(registration)]
+  : resultCancelled(registration) ? ['cancelled'] : [registration.status]);
 
 export function StateChip({ state }) {
   const look = STATES[state] || STATES.not_started;
@@ -149,6 +186,8 @@ export function StudentListRow({ cells, actions, label, onOpen, onWarm }) {
   const resting = useRef(null);
   useEffect(() => () => window.clearTimeout(resting.current), []);
   const open = (event) => {
+    // A click in a card drawn over the page from this row (the status card) reaches the row too: not a click on the row.
+    if (!event.currentTarget.contains(event.target)) return;
     if (event.target.closest('button, a, input, select, [role="menu"]')) return;
     onOpen();
   };
@@ -178,7 +217,7 @@ export function StudentListRow({ cells, actions, label, onOpen, onWarm }) {
   );
 }
 
-/** Where one student's record is kept, for the Log and Location tabs and its download. */
+/** Where one student's record is kept, for the Log and its download. */
 const recordPath = (code, registration) => recordAddress(code, registration.id);
 
 /** Their whole record (answers, activity, integrity, venue, device, locations) as Excel, from a round green button. */
@@ -211,145 +250,25 @@ export function RecordDownload({ test, registration }) {
   );
 }
 
-/** A part's first line: how much is in it, and the download. */
-function PartHead({ test, registration, text }) {
-  return (
-    <div className="student-log-head">
-      <span>{text}</span>
-      <RecordDownload test={test} registration={registration}/>
-    </div>
-  );
-}
-
-const READING = {
-  inRange: { word: 'At the venue', tone: 'ok' },
-  outOfRange: { word: 'Away', tone: 'bad' },
-  inconclusive: { word: 'Unsure', tone: 'muted' }
-};
-const TAKEN_WHEN = { begin: 'tried to begin', start: 'at Begin', timer: 'regular check', question: 'changed question', manual: 'checked again', blocked: 'while shut out', submit: 'at Submit' };
-/** What a try at Begin came to (domain/location-log.js): let in, or refused and why. */
-const BEGIN_RESULT = {
-  allowed: { word: 'Let in', tone: 'ok' },
-  excepted: { word: 'Let in by exception', tone: 'muted' },
-  outside: { word: 'Refused: outside', tone: 'bad' },
-  imprecise: { word: 'Refused: approximate', tone: 'bad' }
-};
-const NO_LOCATION = {
-  denied: 'location permission refused', inapp: 'opened inside another app', unavailable: 'device could not find its location',
-  timeout: 'location took too long', insecure: 'page not on a secure connection', unsupported: 'browser cannot share location'
-};
-const readingStatus = (reading) => (reading.source === 'begin'
-  ? BEGIN_RESULT[reading.result] || { word: 'Refused: no location', tone: 'bad' }
-  : READING[reading.status] || READING.inconclusive);
-const readingClock = (value) => new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(value));
-const mapHref = (reading) => `https://www.google.com/maps?q=${reading.latitude},${reading.longitude}`;
-
-/** The Location part's first line: how many checks, and how many want a look. */
-function readingsSummary(readings) {
-  const refused = readings.filter((reading) => reading.source === 'begin' && !['allowed', 'excepted'].includes(reading.result)).length;
-  const flagged = readings.filter((reading) => (reading.flags || []).length > 0).length;
-  return [
-    `${readings.length} check${readings.length === 1 ? '' : 's'}`,
-    refused && `${refused} refused at Begin`,
-    flagged && `${flagged} flagged`,
-    readings.length > 1 && 'newest first'
-  ].filter(Boolean).join(' · ');
-}
-
-/**
- * Where they were, newest first: each try at Begin (refused ones too - from
- * where they tried to get in) and each reading while their paper was open.
- * The coordinates (a tap copies them), a map, what the check made of it, and
- * anything that looks like a faked location.
- */
-function LocationReadings({ readings }) {
-  const [copied, setCopied] = useState(null);
-  const [problem, setProblem] = useState('');
-  if (!readings.length) return <p className="help">No checks yet. One is kept at each try to begin, at each question change and about once a minute.</p>;
-  const copy = async (text, key) => {
-    try {
-      await copyText(text);
-      setProblem('');
-      setCopied(key);
-      window.setTimeout(() => setCopied((current) => (current === key ? null : current)), 1600);
-    } catch (error) { setProblem(error.message); }
-  };
-  return (
-    <>
-      {problem && <p className="help" role="alert">{problem}</p>}
-      <ol className="loc-list">
-        {[...readings].reverse().map((reading, index) => {
-          const key = `${reading.at}-${reading.trigger}-${index}`;
-          const known = reading.latitude !== null && reading.longitude !== null;
-          const text = known ? `${reading.latitude.toFixed(6)}, ${reading.longitude.toFixed(6)}` : '';
-          const status = readingStatus(reading);
-          const flags = reading.flags || [];
-          return (
-            <li key={key} className={`loc-row is-${status.tone}${flags.length ? ' is-flagged' : ''}`}>
-              <time title={dateTime(reading.at)}>{readingClock(reading.at)}</time>
-              {known ? (
-                <button type="button" className="loc-coords" onClick={() => copy(text, key)} title="Copy latitude, longitude" aria-label={`Copy ${text}`}>
-                  <span>{text}</span>
-                  {copied === key ? <Check size={14} aria-hidden="true"/> : <Copy size={14} aria-hidden="true"/>}
-                  {copied === key && <span className="loc-copied" role="status">Copied</span>}
-                </button>
-              ) : <span className="loc-none">No reading</span>}
-              <span className="loc-meta">
-                <span className="loc-status">{status.word}</span>
-                {reading.source === 'begin' && !known && NO_LOCATION[reading.result] ? ` · ${NO_LOCATION[reading.result]}` : ''}
-                {reading.distanceMeters !== null ? ` · ${reading.distanceMeters} m from venue` : ''}
-                {reading.accuracyMeters !== null ? ` · ±${reading.accuracyMeters} m` : ''}
-                {TAKEN_WHEN[reading.trigger] ? ` · ${TAKEN_WHEN[reading.trigger]}` : ''}
-                {known && (
-                  <>
-                    {' · '}
-                    <a className="loc-map" href={mapHref(reading)} target="_blank" rel="noopener noreferrer">
-                      Map<ExternalLink size={12} aria-hidden="true"/><span className="sr-only"> of {text} (new tab)</span>
-                    </a>
-                  </>
-                )}
-              </span>
-              {flags.length > 0 && (
-                <span className="loc-flags">
-                  {flags.map((flag) => (
-                    <span key={flag.id}><AlertTriangle size={13} aria-hidden="true"/>{flag.text}</span>
-                  ))}
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ol>
-    </>
-  );
-}
-
 /**
  * An opened row: one short line - their email and when they finished - and
- * a button for each part (details, log, location, device). Nothing more shows
- * until one is pressed, and pressing it again closes it. The buttons keep one
- * size whichever is pressed; on a phone they fold into one menu. Log and
- * Location show at once what was fetched before (fetched ahead when the
- * window opened - DashboardScreen) and are asked for again behind, so a
- * paper still being written shows its latest.
+ * a button for each part: Details (how they got in, their paper, the venue
+ * check and the device they used) and Log (everything they did in order,
+ * location checks among it - its filter narrows it to those). Nothing more
+ * shows until one is pressed, and pressing it again closes it. The buttons
+ * keep one size whichever is pressed; on a phone they fold into one menu. The
+ * Log shows at once what was fetched before (fetched ahead when the window
+ * opened - DashboardScreen) and is asked for again behind, so a paper still
+ * being written shows its latest.
  */
-function StudentPanel({ test, registration, brief, summary, venue, device, hasDevice, part, onPart: setPart }) {
-  const fetched = part === 'log' || part === 'location';
+function StudentPanel({ test, registration, brief, summary, venue, device, part, onPart: setPart }) {
   const base = recordPath(test.code, registration);
-  const analysis = useCached(fetched ? `${base}/analysis` : null);
+  const analysis = useCached(part === 'log' ? `${base}/analysis` : null);
   const record = analysis.data || null;
   const problem = analysis.data ? '' : analysis.error?.message || '';
-  const parts = [
-    ['details', 'Details'],
-    ['log', 'Log'],
-    test.locationRequired && ['location', 'Location'],
-    hasDevice && ['device', 'Device']
-  ].filter(Boolean);
+  const parts = [['details', 'Details'], ['log', 'Log']];
   const choose = (id) => setPart((current) => (current === id ? null : id));
   const open = parts.find(([id]) => id === part);
-  const entries = record?.activity || [];
-  const readings = record?.locationTrail || [];
-  const waiting = problem ? '' : 'Loading…';
   return (
     <div className="student-panel">
       <div className="student-panel-bar">
@@ -366,25 +285,15 @@ function StudentPanel({ test, registration, brief, summary, venue, device, hasDe
           />
         </div>
       </div>
-      {part && (
-        // One box for the open part, the window's only scrolling area (the log and the readings scroll their own lists inside it).
+      {open && (
+        // One box for the open part, the window's only scrolling area (the log scrolls its own list inside it).
         <div className={`student-part is-${part}`}>
-          {part === 'details' && <dl className="detail-grid">{summary}</dl>}
-          {part === 'device' && <dl className="detail-grid">{device}</dl>}
+          {part === 'details' && <dl className="detail-grid">{summary}{test.locationRequired && venue}{device}</dl>}
           {part === 'log' && (
             <div className="student-log">
               {problem && <p className="help" role="alert">{problem}</p>}
-              {!record && !problem && <p className="help">{waiting}</p>}
-              {record && <ActivityLog entries={entries} bare extra={<RecordDownload test={test} registration={registration}/>}/>}
-            </div>
-          )}
-          {part === 'location' && (
-            <div className="student-log">
-              <dl className="detail-grid">{venue}</dl>
-              <PartHead test={test} registration={registration}
-                text={record ? readingsSummary(readings) : waiting}/>
-              {problem && <p className="help" role="alert">{problem}</p>}
-              {record && <LocationReadings readings={readings}/>}
+              {!record && !problem && <p className="help">Loading…</p>}
+              {record && <ActivityLog entries={record.activity || []} bare extra={<RecordDownload test={test} registration={registration}/>}/>}
             </div>
           )}
         </div>
@@ -422,6 +331,7 @@ function locationProblemText(problem) {
   if (!problem) return '';
   return {
     denied: problem.asked === false ? 'Location is switched off for their browser — no question was shown' : 'They did not allow location',
+    unanswered: 'Their browser asked for location, but no answer was given',
     inapp: 'Opened inside another app (WhatsApp, Instagram…), which cannot share location',
     unavailable: 'Their device could not find its location (location services off?)',
     timeout: 'Finding their location took too long',
@@ -454,17 +364,12 @@ function deviceSign(test, registration) {
     device.suspicious ? 'its signals disagree' : '',
     kinds.length > 1 ? `used a ${kinds.map((kind) => (DEVICE_NAMES[kind] || kind).toLowerCase()).join(' and a ')}` : ''
   ].filter(Boolean).join(' — ');
-  return <Issue key="device-kind" icon={DEVICE_ICONS[device.kind] || MonitorSmartphone} tone={tone} label={label}/>;
+  return sign('device-kind', DEVICE_ICONS[device.kind] || MonitorSmartphone, tone, label);
 }
 
 /** The admission decision: who is allowed to sit this test. */
 const afterClose = (test, registration) => Boolean(test.isClosed && test.closedAt && registration.decidedAt)
   && Date.parse(registration.decidedAt) > Date.parse(test.closedAt);
-
-/** Approving someone once the test is closed lets them in to nothing: said first. */
-const approveQuestion = (test, registration) => (test.isClosed
-  ? `This test is closed, so ${registration.name} cannot begin even once approved. To let them sit it, use More → Resume test, then approve them. Approve anyway?`
-  : undefined);
 
 /**
  * How a student got in, one line each: when they asked, when they were seen
@@ -488,8 +393,11 @@ function joiningDetails(test, registration) {
       && Date.parse(registration.decidedAt) - Date.parse(test.startedAt) >= 60_000
       ? ` · ${durationLabel(Math.floor((Date.parse(registration.decidedAt) - Date.parse(test.startedAt)) / 60_000) * 60)} after the start`
       : '';
-    lines.push([registration.status === 'rejected' ? 'Rejected' : 'Approved', [
+    const cancelled = resultCancelled(registration);
+    lines.push([cancelled ? 'Result cancelled' : registration.status === 'rejected' ? 'Rejected' : 'Approved', [
       shortDateTime(registration.decidedAt),
+      // The teacher's reason for cancelling, as they typed it: theirs alone.
+      cancelled && registration.rejectReason ? ` · ${registration.rejectReason}` : '',
       registration.autoApproved ? ' · automatically' : '',
       afterClose(test, registration) ? ' · after the test had closed, so they could not begin' : late
     ].join('')]);
@@ -500,11 +408,73 @@ function joiningDetails(test, registration) {
   return lines;
 }
 /**
+ * What the ⋮ beside a student offers - the same in the Students list, their
+ * window and the Results list (ResponseRow), so all three always agree. Once
+ * the test has ended only what still means something is offered: no
+ * admission decisions (Resume test first), no exceptions for someone who can
+ * no longer begin or write, nothing the server refuses on a closed test.
+ */
+export function studentMenuItems({ test, registration, act, openSapId, openReopen, openCancel }) {
+  const path = `registrations/${registration.id}`;
+  const writing = registration.attemptStatus === 'in_progress';
+  const submitted = registration.attemptStatus === 'submitted';
+  const deviceRule = test.devices || 'any';
+  const open = !test.isClosed;
+  // A location or device exception only matters to someone who can still begin, or is writing now.
+  const canStillSit = writing || (open && !registration.attemptStatus);
+  // The server reopens a paper on an open test, or one its end time closed - not one you closed, nor frozen results.
+  const canReopen = submitted && !test.strictTiming && openReopen && !test.resultsFrozenAt && (open || test.closedAutomatically);
+  return [
+    !isFaculty(registration) && { label: 'Edit SAP ID', icon: IdCard, onSelect: () => openSapId(registration) },
+    // A cancelled result comes back with Restore result; anyone else turned away, with Approve.
+    resultCancelled(registration) ? {
+      label: 'Restore result', icon: FileCheck2, tone: 'ok',
+      onSelect: () => act(`${path}/approve`, `Restore ${registration.name}'s result? They see their marks and answers again once marks are released, and their score counts in the class figures.`)
+    } : open && registration.status === 'rejected' && { label: 'Approve', icon: UserCheck, tone: 'ok', onSelect: () => act(`${path}/approve`) },
+    canStillSit && test.locationRequired && {
+      label: registration.locationOverride ? 'Remove location exception' : 'Allow location exception',
+      icon: registration.locationOverride ? MapPinOff : MapPin,
+      tone: registration.locationOverride ? 'warn' : 'info',
+      onSelect: () => act(`${path}/location-override`, null, { enabled: !registration.locationOverride })
+    },
+    // Phones only or laptops only: this student may use whatever they have.
+    canStillSit && (deviceRule !== 'any' || registration.deviceOverride) && {
+      label: registration.deviceOverride ? 'Remove device exception' : 'Allow any device',
+      icon: MonitorSmartphone,
+      tone: registration.deviceOverride ? 'warn' : 'info',
+      onSelect: () => act(`${path}/device-override`, null, { enabled: !registration.deviceOverride })
+    },
+    // Green keeps or approves, blue adjusts, amber stops for now, red ends or wipes.
+    // Pausing and continuing stop on a closed test (a paper reopened after its end time is handed in instead).
+    open && writing && !registration.isPaused && {
+      label: 'Pause (stop their time)', icon: Pause, tone: 'warn',
+      onSelect: () => act(`${path}/pause`, `Pause ${registration.name}? Their paper is hidden and their time stops until you continue it.`)
+    },
+    open && writing && registration.isPaused && { label: 'Continue', icon: Play, tone: 'ok', onSelect: () => act(`${path}/continue`) },
+    writing && {
+      label: 'Submit paper now', icon: Send, danger: true,
+      onSelect: () => act(`${path}/submit`, `Hand in ${registration.name}'s paper now, with the answers saved so far? They cannot carry on after this.`)
+    },
+    // Handed in: back to where they left off (a timer on each question makes every question final, so not there).
+    canReopen && {
+      label: 'Reopen paper', icon: Undo2, tone: 'info', onSelect: () => openReopen(registration)
+    },
+    // A blank paper needs the test open to be written (the server refuses it on a closed one).
+    open && registration.attemptStatus && { label: 'Restart attempt', icon: RotateCcw, danger: true, onSelect: () => act(`${path}/restart`, 'Restart this student’s attempt with a blank paper?') },
+    // Handed in: Cancel result (cheating, or anything that voids the paper), with a reason; before that, Reject registration.
+    registration.status === 'approved' && (submitted && openCancel
+      ? { label: 'Cancel result', icon: FileX2, danger: true, onSelect: () => openCancel(registration) }
+      : (open || writing) && { label: 'Reject registration', icon: UserX, danger: true, onSelect: () => act(`${path}/reject`) })
+  ];
+}
+
+/**
  * What one student's row and window both show, worked out once: where they
  * stand (states and their signs), the buttons and menu for them, and the
- * facts behind Details, Location and Device.
+ * facts behind Details. `openCancel`: the dialog that cancels a handed-in
+ * paper's result, with a reason (modals/CancelResultDialog.jsx).
  */
-function studentParts({ test, registration, act, openSapId, openReopen, isBusy }) {
+function studentParts({ test, registration, act, openSapId, openReopen, openCancel, isBusy }) {
   const path = `registrations/${registration.id}`;
   const pending = registration.status === 'pending';
   const guest = isGuest(registration);
@@ -523,53 +493,46 @@ function studentParts({ test, registration, act, openSapId, openReopen, isBusy }
   const deviceWrong = device && !registration.deviceFits && !registration.deviceOverride;
   const began = registration.deviceBegan;
   const beganElsewhere = began && device && (began.kind !== device.kind || began.label !== device.label);
-  const deviceRule = test.devices || 'any';
 
+  // Every sign beside where they stand, as data (sign): the window shows them
+  // all, a row the most serious one (StatusSummary).
   const issues = [
     deviceSign(test, registration),
-    guest && <Issue key="guest" icon={UserRound} label="Guest account: identity not verified">Guest</Issue>,
-    registration.deviceSwitches > 0 && (
-      <Issue key="device" icon={Repeat2} label={`Moved their test to another browser or device ${registration.deviceSwitches}×`}>{registration.deviceSwitches}</Issue>
-    ),
-    test.locationRequired && (venue === 'out_of_range' || outsideNow) && (
-      <Issue key="venue" icon={MapPin} tone="danger" label={outsideNow ? 'Away from the venue right now' : venueText(registration)}/>
-    ),
-    test.locationRequired && venue === 'exception' && <Issue key="exception" icon={MapPin} label={venueText(registration)}/>,
-    test.locationRequired && venue === 'not_checked' && registration.locationProblem && (
-      <Issue key="location-problem" icon={MapPinOff} tone="danger" label={`${locationProblemText(registration.locationProblem)}. To let them in: ⋮ → Allow location exception.`}/>
-    ),
-    registration.status === 'approved' && !registration.attemptStatus && afterClose(test, registration) && (
-      <Issue key="late-approval" icon={Hourglass} tone="danger" label="Approved after the test had closed, so they could not begin"/>
-    )
+    guest && sign('guest', UserRound, 'warn', 'Guest account: identity not verified', 'Guest'),
+    registration.deviceSwitches > 0 && sign('device', Repeat2, 'warn', `Moved their test to another browser or device ${registration.deviceSwitches}×`, registration.deviceSwitches),
+    test.locationRequired && (venue === 'out_of_range' || outsideNow)
+      && sign('venue', MapPin, 'danger', outsideNow ? 'Away from the venue right now' : venueText(registration)),
+    test.locationRequired && venue === 'exception' && sign('exception', MapPin, 'warn', venueText(registration)),
+    test.locationRequired && venue === 'not_checked' && registration.locationProblem
+      && sign('location-problem', MapPinOff, 'danger', `${locationProblemText(registration.locationProblem)}. To let them in: ⋮ → Allow location exception.`),
+    registration.status === 'approved' && !registration.attemptStatus && afterClose(test, registration)
+      && sign('late-approval', Hourglass, 'danger', 'Approved after the test had closed, so they could not begin')
   ].filter(Boolean);
 
   const integritySigns = [
-    record?.isAway && !registration.isLocked && registration.attemptStatus === 'in_progress' && <Issue key="away" icon={WifiOff} label="Away from the test right now"/>,
-    record && record.leaveCount > 0 && (
-      <Issue key="left" icon={serious ? ShieldAlert : AlertTriangle} tone={serious ? 'danger' : 'warn'} label={integrity}>{record.leaveCount}×</Issue>
-    ),
-    registration.windowCheck === 'declared' && <Issue key="window" icon={AlertTriangle} tone="danger" label="Incognito not verified"/>,
+    record?.isAway && !registration.isLocked && registration.attemptStatus === 'in_progress' && sign('away', WifiOff, 'warn', 'Away from the test right now'),
+    record && record.leaveCount > 0 && sign('left', serious ? ShieldAlert : AlertTriangle, serious ? 'danger' : 'warn', integrity, `${record.leaveCount}×`),
+    registration.windowCheck === 'declared' && sign('window', AlertTriangle, 'danger', 'Incognito not verified'),
     // Noted to be checked, never counted as leaving: the times are in their activity log.
-    offlineNoted(record) > 0 && (
-      <Issue key="offline" icon={WifiOff} tone="warn" label={`Went offline ${offlineNoted(record)}× for ${Math.round((record.offline.ms || 0) / 1000)}s in total (not counted as leaving): see their activity log`}>{offlineNoted(record)}</Issue>
-    ),
-    record?.lateAnswers > 0 && (
-      <Issue key="late" icon={Clock} tone="warn" label={`${record.lateAnswers} answer${record.lateAnswers === 1 ? '' : 's'} arrived late, held on their device by a lost connection: see their answers`}>{record.lateAnswers}</Issue>
-    ),
-    record && !record.leaveCount && !registration.isLocked && registration.attemptStatus && <Issue key="clean" icon={CircleCheck} tone="ok" label="Never left the test"/>
+    offlineNoted(record) > 0 && sign('offline', WifiOff, 'warn',
+      `Went offline ${offlineNoted(record)}× for ${Math.round((record.offline.ms || 0) / 1000)}s in total (not counted as leaving): see their activity log`, offlineNoted(record)),
+    record?.lateAnswers > 0 && sign('late', Clock, 'warn',
+      `${record.lateAnswers} answer${record.lateAnswers === 1 ? '' : 's'} arrived late, held on their device by a lost connection: see their answers`, record.lateAnswers),
+    record && !record.leaveCount && !registration.isLocked && registration.attemptStatus && sign('clean', CircleCheck, 'ok', 'Never left the test')
   ].filter(Boolean);
 
   // The same buttons and menu on the row and in the window.
   const actions = (<>
-    {registration.isLocked && (
+    {!test.isClosed && registration.isLocked && (
       <button className="button button-primary button-small" disabled={isBusy} onClick={() => act(`${path}/resume`, 'Revive this attempt? Their leaving and away-time allowances restart; the test end time does not move.')}>Revive</button>
     )}
-    {writing && registration.isPaused && (
+    {!test.isClosed && writing && registration.isPaused && (
       <button className="button button-success button-small" disabled={isBusy} onClick={() => act(`${path}/continue`)}>Continue</button>
     )}
-    {pending && (
+    {/* Who may begin is decided while the test is open; once it has ended, Resume test first. */}
+    {pending && !test.isClosed && (
       <>
-        <button className="button button-primary button-small" disabled={isBusy} onClick={() => act(`${path}/approve`, approveQuestion(test, registration))}>Approve</button>
+        <button className="button button-primary button-small" disabled={isBusy} onClick={() => act(`${path}/approve`)}>Approve</button>
         <button className="button button-reject button-small" disabled={isBusy} onClick={() => act(`${path}/reject`)}>Reject</button>
       </>
     )}
@@ -577,58 +540,40 @@ function studentParts({ test, registration, act, openSapId, openReopen, isBusy }
       disabled={isBusy}
       trigger="icon"
       label={<MoreVertical size={16} aria-label={`More for ${registration.name}`}/>}
-      items={[
-        !isFaculty(registration) && { label: 'Edit SAP ID', icon: IdCard, onSelect: () => openSapId(registration) },
-        registration.status === 'rejected' && { label: 'Approve', icon: UserCheck, tone: 'ok', onSelect: () => act(`${path}/approve`, approveQuestion(test, registration)) },
-        test.locationRequired && {
-          label: registration.locationOverride ? 'Remove location exception' : 'Allow location exception',
-          icon: registration.locationOverride ? MapPinOff : MapPin,
-          tone: registration.locationOverride ? 'warn' : 'info',
-          onSelect: () => act(`${path}/location-override`, null, { enabled: !registration.locationOverride })
-        },
-        // Phones only or laptops only: this student may use whatever they have.
-        (deviceRule !== 'any' || registration.deviceOverride) && {
-          label: registration.deviceOverride ? 'Remove device exception' : 'Allow any device',
-          icon: MonitorSmartphone,
-          tone: registration.deviceOverride ? 'warn' : 'info',
-          onSelect: () => act(`${path}/device-override`, null, { enabled: !registration.deviceOverride })
-        },
-        // Green keeps or approves, blue adjusts, amber stops for now, red ends or wipes.
-        writing && !registration.isPaused && {
-          label: 'Pause (stop their time)', icon: Pause, tone: 'warn',
-          onSelect: () => act(`${path}/pause`, `Pause ${registration.name}? Their paper is hidden and their time stops until you continue it.`)
-        },
-        writing && registration.isPaused && { label: 'Continue', icon: Play, tone: 'ok', onSelect: () => act(`${path}/continue`) },
-        writing && {
-          label: 'Submit paper now', icon: Send, danger: true,
-          onSelect: () => act(`${path}/submit`, `Hand in ${registration.name}'s paper now, with the answers saved so far? They cannot carry on after this.`)
-        },
-        // Handed in: back to where they left off (a timer on each question makes every question final, so not there).
-        registration.attemptStatus === 'submitted' && !test.strictTiming && openReopen && {
-          label: 'Reopen paper', icon: Undo2, tone: 'info', onSelect: () => openReopen(registration)
-        },
-        registration.attemptStatus && { label: 'Restart attempt', icon: RotateCcw, danger: true, onSelect: () => act(`${path}/restart`, 'Restart this student’s attempt with a blank paper?') },
-        registration.status === 'approved' && { label: 'Reject registration', icon: UserX, danger: true, onSelect: () => act(`${path}/reject`) }
-      ]}
+      items={studentMenuItems({ test, registration, act, openSapId, openReopen, openCancel })}
     />
   </>);
   const states = statesOf(registration);
+  const others = [...issues, ...integritySigns];
+  const ownEndText = ownEnd ? `Their own time ends at ${clockTime(registration.ownDeadlineAt)}` : '';
+  // In the window: every sign, side by side.
   const signs = (
     <div className="cell-row student-status-cluster">
       {states.map((state) => <StateChip key={state} state={state}/>)}
       {/* Each student's own time: when this student's runs out. */}
       {ownEnd && (
-        <span className="pill status-pill muted own-end" data-tip={`Their own time ends at ${clockTime(registration.ownDeadlineAt)}`}>
+        <span className="pill status-pill muted own-end" data-tip={ownEndText}>
           <Clock size={12} aria-hidden="true"/>ends {clockTime(registration.ownDeadlineAt)}
         </span>
       )}
-      {issues}
-      {integritySigns}
+      {others.map((item) => <Issue key={item.id} icon={item.icon} tone={item.tone} label={item.label}>{item.text}</Issue>)}
     </div>
+  );
+  // On a row: one sign, the rest in its card - their own end time among them.
+  const stateSigns = states.map((state) => sign(state, STATES[state].icon, STATES[state].tone,
+    state === 'cancelled' && registration.rejectReason ? `${STATES[state].label}: ${registration.rejectReason}` : STATES[state].label));
+  const summary = (
+    <StatusSummary
+      name={registration.name}
+      states={stateSigns}
+      signs={others}
+      list={[...stateSigns, ownEnd && sign('own-end', Clock, 'neutral', ownEndText), ...others].filter(Boolean)}
+    />
   );
   return {
     states,
     signs,
+    summary,
     actions,
     label: `${registration.name}, ${states.map((state) => STATES[state].label.toLowerCase()).join(', ')}`,
     panel: {
@@ -636,7 +581,6 @@ function studentParts({ test, registration, act, openSapId, openReopen, isBusy }
         !guest && registration.email,
         registration.attemptStatus && `${submitted ? 'Finished' : 'Started'} ${shortDateTime(submitted ? registration.submittedAt : registration.startedAt)}`
       ].filter(Boolean),
-      hasDevice: Boolean(device || registration.windowCheck || registration.deviceSwitches > 0),
       summary: <>
         {joiningDetails(test, registration).map(([label, text]) => <Detail key={label} label={label}>{text}</Detail>)}
         {guest && registration.exitedAt && <Detail label="Left">{shortDateTime(registration.exitedAt)}</Detail>}
@@ -690,7 +634,7 @@ function studentParts({ test, registration, act, openSapId, openReopen, isBusy }
 /** One student's row in the list; a click opens their window (StudentWindow). */
 export function StudentRow({ onOpen, ...props }) {
   const { registration } = props;
-  const { signs, actions, label } = studentParts(props);
+  const { summary, actions, label } = studentParts(props);
   return (
     <StudentListRow
       onOpen={onOpen}
@@ -698,8 +642,16 @@ export function StudentRow({ onOpen, ...props }) {
       label={`${label}: open details`}
       cells={<>
         <td data-label="Student"><StudentIdentity registration={registration}/></td>
-        <td data-label="Status">{signs}</td>
-        <td data-label="Answered" className="cell-num col-answered">{registration.attemptStatus ? `${registration.answeredCount}/${registration.totalQuestions}` : '—'}</td>
+        <td data-label="Status"><div className="cell-row">{summary}</div></td>
+        <td data-label="Answered" className="cell-num col-answered">
+          {registration.attemptStatus ? `${registration.answeredCount}/${registration.totalQuestions}` : '—'}
+          {/* Sections one at a time: which one they are in (src/domain/sections.js). */}
+          {Number.isInteger(registration.sectionIndex) && props.test.sections?.length > 0 && (
+            <small className="row-section">
+              {registration.sectionIndex < props.test.sections.length ? `Section ${registration.sectionIndex + 1}/${props.test.sections.length}` : 'All sections done'}
+            </small>
+          )}
+        </td>
       </>}
       actions={actions}
     />
@@ -708,7 +660,7 @@ export function StudentRow({ onOpen, ...props }) {
 
 /**
  * One student in the window over the list: who, the same buttons as their
- * row, where they stand, then Details / Log / Location / Device - the part
+ * row, where they stand, then Details and Log - the part
  * open (`part`) kept by the window, so it stays open moving from one student
  * to the next.
  */

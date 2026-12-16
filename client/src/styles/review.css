@@ -4,8 +4,20 @@
 .results-frozen-note{display:flex;align-items:center;gap:var(--space-2);margin:0 var(--space-4) var(--space-2-5);padding:var(--space-2-5) var(--space-3);border-radius:var(--r-md);background:rgb(var(--primary-rgb) / .1);color:var(--primary-text);font-size:var(--text-base);font-weight:600}
 .review-table tr.result-row{cursor:pointer}
 .review-table .result-score{white-space:nowrap}
+/* A cancelled result: its marks in a red pill (white on the red fill, 6.33:1), the reason on hover. */
+.review-table .result-score.is-cancelled{display:inline-flex;align-items:baseline;padding:var(--space-0-5) var(--space-2-5);border-radius:var(--radius-pill);background:var(--bad-fill);color:var(--white);cursor:help}
+.review-table .result-score.is-cancelled .cell-of{color:var(--white)}
 .review-table .result-to-mark{display:inline-flex;align-items:center;gap:var(--space-0-5);margin-left:var(--space-2);padding:var(--space-0-5) var(--space-1-5);border-radius:var(--radius-pill);background:rgb(var(--warn-rgb) / .16);color:var(--warn);font-size:var(--text-xs);font-weight:700;vertical-align:middle}
 .review-table .result-action{text-align:right;white-space:nowrap}
+/* Whole-pixel columns beside the name - the ⋮ last - so the sticky header's cells meet without a seam. */
+@media (min-width:761px){
+  .live-table.review-table{table-layout:fixed}
+  .live-table.review-table th:nth-child(1){width:auto}
+  .live-table.review-table th:nth-child(2){width:128px}
+  .live-table.review-table th:nth-child(3){width:144px}
+  .live-table.review-table th:nth-child(4){width:200px}
+  .live-table.review-table th:nth-child(5){width:64px}
+}
 @media (max-width:760px){
   .live-table.review-table thead{display:none}
   .live-table.review-table tr.result-row{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"who marks" "when action";align-items:center;gap:var(--space-1-5) var(--space-3);margin-bottom:var(--space-2);padding:var(--space-3) var(--space-3-5)}
@@ -15,7 +27,8 @@
   .live-table.review-table tr.result-row td[data-label="Marks"]{grid-area:marks;text-align:right}
   .live-table.review-table tr.result-row td[data-label="Answered"]{display:none}
   .live-table.review-table tr.result-row td[data-label="Finished"]{grid-area:when;font-size:var(--text-sm)}
-  .live-table.review-table tr.result-row td[data-label="Actions"]{grid-area:action}
+  /* Review at the card's right edge, however wide the marks above it (a Cancelled tag) make the column. */
+  .live-table.review-table tr.result-row td[data-label="Actions"]{grid-area:action;justify-self:end}
 }
 
 /* ------------------------------------------------------- Review results
@@ -27,19 +40,18 @@
    the blurred page, the × and the switch from one to the other (SheetSwitch)
    in one place in both. No scroll bars show; the parts that scroll still do,
    by wheel, touch or keys. */
-.qr-preview-overlay .student-analysis-sheet.review-sheet{position:fixed;top:var(--sheet-trim);bottom:var(--sheet-trim);left:0;right:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;width:min(calc(100% - 2 * var(--sheet-trim)),1120px);max-width:none;height:auto;max-height:none;margin:0 auto;padding:0;overflow:hidden;--review-gutter:24px;--sheet-trim:28px;--switch-width:184px;--close-size:40px;--sheet-top:24px}
+.qr-preview-overlay .student-analysis-sheet.review-sheet{position:fixed;top:var(--sheet-trim);bottom:var(--sheet-trim);left:0;right:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;width:min(calc(100% - 2 * var(--sheet-trim)),1120px);max-width:none;height:auto;max-height:none;margin:0 auto;padding:0;overflow:hidden;--review-gutter:24px;--sheet-trim:28px;--switch-width:112px;--close-size:40px;--sheet-top:24px}
 .review-column{width:min(100%,1280px);margin:0 auto}
 .review-bar{padding:var(--sheet-top) var(--review-gutter) var(--space-3);border-bottom:1px solid var(--border);background:var(--bg-card)}
 .review-bar .review-column{display:grid;gap:var(--space-2-5)}
 .review-body{overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;padding:var(--space-4) var(--review-gutter)}
 .review-body:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
-.review-body,.review-strip,.review-written,.student-modal .student-part,.student-modal .activity-log ol,.student-modal .loc-list{scrollbar-width:none}
-.review-body::-webkit-scrollbar,.review-strip::-webkit-scrollbar,.review-written::-webkit-scrollbar,.student-modal .student-part::-webkit-scrollbar,.student-modal .activity-log ol::-webkit-scrollbar,.student-modal .loc-list::-webkit-scrollbar{display:none}
+.review-body,.review-strip,.review-written,.student-modal .student-part,.student-modal .activity-log ol{scrollbar-width:none}
+.review-body::-webkit-scrollbar,.review-strip::-webkit-scrollbar,.review-written::-webkit-scrollbar,.student-modal .student-part::-webkit-scrollbar,.student-modal .activity-log ol::-webkit-scrollbar{display:none}
 /* The × keeps to the column's right edge, and the switch to the other window just inside it - one place in both. */
 .review-sheet{--sheet-edge:calc(var(--review-gutter) + max(0px, (100% - 2 * var(--review-gutter) - 1280px) / 2))}
 .review-sheet>.modal-close{top:var(--sheet-top);right:var(--sheet-edge);width:var(--close-size);min-width:var(--close-size);height:var(--close-size);min-height:var(--close-size)}
 .review-sheet>.sheet-switch{position:absolute;z-index:2;top:var(--sheet-top);right:calc(var(--sheet-edge) + var(--close-size) + 10px);width:var(--switch-width);height:var(--close-size);min-height:var(--close-size);padding:0 var(--space-3-5);justify-content:center;gap:var(--space-1-5);white-space:nowrap}
-.sheet-switch-short{display:none}
 /* One height in both, level with the × and the switch, the room they take kept clear. */
 .review-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2-5) var(--space-4);min-height:var(--close-size);padding-right:calc(var(--close-size) + var(--switch-width) + 22px)}
 .review-head h1{font-size:var(--text-lg)}
@@ -123,13 +135,11 @@
 .review-count{color:var(--text-2);font-size:var(--text-base);text-align:center}
 .review-empty{padding:var(--space-6) 0;text-align:center}
 @media (max-width:760px){
-  .qr-preview-overlay .student-analysis-sheet.review-sheet{--review-gutter:16px;--sheet-trim:10px;--switch-width:92px;--sheet-top:16px;border-radius:var(--radius-lg)}
+  .qr-preview-overlay .student-analysis-sheet.review-sheet{--review-gutter:16px;--sheet-trim:10px;--switch-width:100px;--sheet-top:16px;border-radius:var(--radius-lg)}
   /* A phone: the dots in one line to swipe along, not rows of them. */
   .review-strip{flex-wrap:nowrap;overflow-x:auto}
   .review-mark-source{flex-basis:100%;margin-left:0}
-  .review-sheet>.sheet-switch{padding:0 var(--space-2-5);gap:var(--space-1-5)}
-  .sheet-switch-long{display:none}
-  .sheet-switch-short{display:inline}
+  .review-sheet>.sheet-switch{padding:0 var(--space-2);gap:var(--space-1-5)}
   /* Only the title shares its line with the switch and the ×; the mode switch, on the next, keeps the whole width. */
   .review-head{min-height:40px;padding-right:0}
   .review-head>.page-heading{min-height:var(--close-size);padding-right:calc(var(--close-size) + var(--switch-width) + 10px)}
@@ -168,6 +178,8 @@
 /* Where they were: blue, or red down the edge when refused, away, missing or looking faked. */
 .activity-log li.is-location{--kind:rgb(var(--primary-rgb) / .14);--kind-ink:var(--primary-text)}
 .activity-log li.is-location.is-alert{--kind:rgb(var(--mark-wrong-rgb) / .14);--kind-ink:var(--bad-soft);box-shadow:inset 3px 0 0 var(--mark-wrong)}
+/* The teacher cancelled the result: red, with a red edge, like an alert. */
+.activity-log li.is-cancel{--kind:rgb(var(--mark-wrong-rgb) / .14);--kind-ink:var(--bad-soft);box-shadow:inset 3px 0 0 var(--mark-wrong)}
 .activity-map{display:inline-flex;align-items:center;gap:var(--space-1);margin-top:var(--space-1);padding:var(--space-0-5) 0;border-radius:var(--radius-sm);color:var(--primary-text);font-size:var(--text-xs);font-weight:650;font-variant-numeric:tabular-nums;text-decoration:none}
 .activity-map:hover{color:var(--text);text-decoration:underline}
 .activity-map:focus-visible{outline:2px solid var(--primary);outline-offset:2px}

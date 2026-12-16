@@ -37,8 +37,9 @@ function timesNote(timers, seconds, next) {
  * saved with a timer and going back before this rule keeps both.)
  * `onChange` takes the fields to change.
  */
-export function QuestionFlowFields({ values, onChange, idPrefix, estimatedSeconds, timers = 'all', started = false }) {
-  const strict = values.strictTiming === true;
+export function QuestionFlowFields({ values, onChange, idPrefix, estimatedSeconds, timers = 'all', started = false, sectioned = false }) {
+  // With sections, time is set per section (in the question list) and moving is set for them (SectionFlowFields): no per-question timer here.
+  const strict = values.strictTiming === true && !sectioned;
   const oneAtATime = strict || values.questionLayout !== 'all';
   const timer = strict && values.questionTimers !== false;
   // What the teacher chose; with a timer on each question there is no going back,
@@ -89,7 +90,7 @@ export function QuestionFlowFields({ values, onChange, idPrefix, estimatedSecond
         // A paper held one question at a time cannot become one page once papers are out.
         disabled={started && strict}
       />
-      {oneAtATime && (
+      {oneAtATime && !sectioned && (
         <div className="dependent-fields strict-fields">
           <div className="switch-list">
             <SwitchRow checked={previous} onChange={setPrevious} title="Previous" description={previousAbout}

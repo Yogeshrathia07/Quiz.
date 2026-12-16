@@ -42,6 +42,13 @@ export function routeData(href, role, origin = window.location.origin) {
     return [role === 'admin' ? `/api/admin/classrooms/${code}` : `/api/classrooms/${code}`, `/api/classrooms/${code}/materials`];
   }
   if (query.get('page') === 'classrooms') return [role === 'admin' ? '/api/admin/classrooms' : '/api/classrooms'];
+  // Assignments: the teacher's list or one of them, a student's list or one of them.
+  const assignment = query.get('assignment')?.toUpperCase();
+  if (query.get('admin') === 'assignments' || (assignment && role === 'admin')) {
+    return assignment ? [`/api/admin/assignments/${encodeURIComponent(assignment)}`] : ['/api/admin/assignments'];
+  }
+  if (query.get('page') === 'assignments') return ['/api/assignments'];
+  if (assignment) return [];
   const admin = query.get('admin');
   const page = query.get('page');
   const result = query.get('result');
@@ -74,6 +81,11 @@ export function routeScreens(href, role, origin = window.location.origin) {
   if (query.get('page') === 'classrooms') return [screens.classrooms];
   if (query.get('classroom') && !query.get('admin')) return [screens.classroom];
   if (query.get('join')) return [screens.classroomJoin];
+  if (query.get('page') === 'assignments') return [screens.myAssignments];
+  if (query.get('admin') === 'assignments' || (query.get('assignment') && role === 'admin')) {
+    return [screens.admin, query.get('assignment') ? screens.teacherAssignment : screens.assignments];
+  }
+  if (query.get('assignment')) return [screens.studentAssignment];
   if (query.get('result')) return [screens.resultDetail];
   const admin = query.get('admin');
   if (!admin) return role === 'admin' ? [screens.admin, screens.facultyHome] : [screens.home];

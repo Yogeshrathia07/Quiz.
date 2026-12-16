@@ -23,6 +23,7 @@ import { RESULT_FILTERS, awaitingMarking, studentFilters } from './student-filte
 import { ResponseRow } from './ResponseRow.jsx';
 import { QrModal } from './modals/QrModal.jsx';
 import { SapIdModal } from './modals/SapIdModal.jsx';
+import { CancelResultDialog } from './modals/CancelResultDialog.jsx';
 import { EmailResultsModal } from './modals/EmailResultsModal.jsx';
 import { ReopenPaperModal } from './modals/ReopenPaperModal.jsx';
 import { StudentAnalysisModal } from './modals/StudentAnalysisModal.jsx';
@@ -335,6 +336,8 @@ function Tabs({ tab, onSelect, counts, area }) {
 /**
  * A search box and the tick-box filter, shared by both tables. `pool` is the
  * searched rows before filtering: what the filter's counts are taken from.
+ * The filter is its funnel alone at every width; its tooltip names what it
+ * shows, and a badge counts the filters that are on.
  */
 function TableToolbar({ title, summary, query, setQuery, filters, setFilters, groups, pool, filterCounts, pagination, filterTitle, allLabel, sorts, sort, onSort, sortHint, children }) {
   return (
@@ -346,14 +349,14 @@ function TableToolbar({ title, summary, query, setQuery, filters, setFilters, gr
       <div className="controls">
         <label className="search-field">
           <Search size={16} aria-hidden="true"/>
-          <input id="dash-search" className="text-input" type="search" aria-label="Search" placeholder="Search name, SAP ID or email"
+          <input id="dash-search" className="text-input" type="search" aria-label="Search by name, SAP ID or email" placeholder="Search"
             value={query} onChange={(event) => setQuery(event.target.value)}/>
         </label>
         <FilterMenu
           groups={groups} rows={pool} selected={filters} onChange={setFilters} icons={FILTER_ICONS}
           title={filterTitle} allLabel={allLabel} counts={filterCounts}
           total={pagination?.unfilteredTotal} shown={pagination?.total}
-          sorts={sorts} sort={sort} onSort={onSort} sortHint={sortHint}
+          sorts={sorts} sort={sort} onSort={onSort} sortHint={sortHint} iconOnly
         />
         {children}
       </div>
@@ -708,13 +711,13 @@ function StudentNavigator({ rows, current, onPick, query, setQuery, filterMenu, 
 
 /**
  * A student's window: the students either side and a search to pick any of
- * them, who this one is with the same buttons as their row, then Details /
- * Log / Location / Device - and, once their paper is handed in, the way on to
- * its answers and marks beside the ×. One window wherever it opens from: a row
+ * them, who this one is with the same buttons as their row, then Details
+ * (venue and device included) and Log (location checks among it) - and, once
+ * their paper is handed in, the way on to its Answers beside the ×. One window wherever it opens from: a row
  * of the Students tab, or their activity log from another tab (StudentLookup),
  * so it looks and works the same everywhere.
  */
-function StudentModal({ test, rows, pool, openId, setOpenId, part, setPart, query, setQuery, filters, setFilters, sort, setSort, filterCounts, pagination, loading = false, isBusy, act, onOpenSapId, onOpenReopen, onReview, onClose }) {
+function StudentModal({ test, rows, pool, openId, setOpenId, part, setPart, query, setQuery, filters, setFilters, sort, setSort, filterCounts, pagination, loading = false, isBusy, act, onOpenSapId, onOpenReopen, onOpenCancel, onReview, onClose }) {
   const current = rows.find((row) => row.id === openId) || null;
   const index = current ? rows.indexOf(current) : -1;
   // The open student left the list - filtered out, or approved off a list of
@@ -723,7 +726,7 @@ function StudentModal({ test, rows, pool, openId, setOpenId, part, setPart, quer
     if (!current && rows.length) setOpenId(rows[0].id);
   }, [current, rows, setOpenId]);
   // The open student's log and readings - and the students either side of
-  // them - fetched ahead, so Log, Location and ‹ › open at once.
+  // them - fetched ahead, so Log and ‹ › open at once.
   const previousId = rows[index - 1]?.id;
   const nextId = rows[index + 1]?.id;
   useEffect(() => {
@@ -747,7 +750,7 @@ function StudentModal({ test, rows, pool, openId, setOpenId, part, setPart, quer
       groups={studentFilters(test)} rows={pool} selected={filters} onChange={setFilters} icons={FILTER_ICONS}
       title="Sort & filter students" allLabel="Everyone" counts={filterCounts}
       total={pagination?.unfilteredTotal} shown={pagination?.total}
-      sorts={STUDENT_SORTS} sort={sort} onSort={setSort}
+      sorts={STUDENT_SORTS} sort={sort} onSort={setSort} iconOnly
     />
   );
   return createPortal(
@@ -755,11 +758,11 @@ function StudentModal({ test, rows, pool, openId, setOpenId, part, setPart, quer
       <StudentNavigator rows={rows} current={current} onPick={setOpenId} query={query} setQuery={setQuery} filterMenu={filterMenu}
         switchTo={current?.attemptStatus === 'submitted' && onReview ? (
           // A handed-in paper: on to its answers and marks, this window closing behind.
-          <SheetSwitch icon={FileCheck2} label="Answers & marks" short="Marks" tip={`${current.name}'s answers and marks`} who={current.name}
+          <SheetSwitch icon={ClipboardCheck} label="Answers" tip={`${current.name}'s answers and marks`} who={current.name}
             onClick={() => onReview(current.id)}/>
         ) : null}/>
       {current ? (
-        <StudentWindow test={test} registration={current} act={act} isBusy={isBusy} openSapId={onOpenSapId} openReopen={onOpenReopen} part={part} onPart={setPart}/>
+        <StudentWindow test={test} registration={current} act={act} isBusy={isBusy} openSapId={onOpenSapId} openReopen={onOpenReopen} openCancel={onOpenCancel} part={part} onPart={setPart}/>
       ) : loading ? (
         <p className="help student-modal-empty">Loading…</p>
       ) : (
@@ -781,7 +784,7 @@ function StudentModal({ test, rows, pool, openId, setOpenId, part, setPart, quer
  * (from everyone, so they are in it). A class too big to come whole is
  * searched on the server for them, by SAP ID or name.
  */
-function StudentLookup({ code, test, whole, start, isBusy, act, onOpenSapId, onOpenReopen, onReview, onClose, answerFilter = '' }) {
+function StudentLookup({ code, test, whole, start, isBusy, act, onOpenSapId, onOpenReopen, onOpenCancel, onReview, onClose, answerFilter = '' }) {
   const [openId, setOpenId] = useState(start.registrationId);
   const [part, setPart] = useState(start.part || 'log');
   const [query, setQuery] = useState(whole ? '' : start.sapId || start.name || '');
@@ -798,11 +801,11 @@ function StudentLookup({ code, test, whole, start, isBusy, act, onOpenSapId, onO
     <StudentModal test={test} rows={rows} pool={rows} openId={openId} setOpenId={setOpenId} part={part} setPart={setPart}
       query={query} setQuery={setQuery} filters={filters} setFilters={setFilters} sort={sort} setSort={setSort}
       filterCounts={view?.filterCounts} pagination={view?.pagination} loading={!view}
-      isBusy={isBusy} act={act} onOpenSapId={onOpenSapId} onOpenReopen={onOpenReopen} onReview={onReview} onClose={onClose}/>
+      isBusy={isBusy} act={act} onOpenSapId={onOpenSapId} onOpenReopen={onOpenReopen} onOpenCancel={onOpenCancel} onReview={onReview} onClose={onClose}/>
   );
 }
 
-function StudentsSection({ test, rows, pool, counts, query, setQuery, filters, setFilters, sort, setSort, filterCounts, pagination, onPage, isBusy, act, onOpenSapId, onOpenReopen, onReview, answerFiltered = false }) {
+function StudentsSection({ test, rows, pool, counts, query, setQuery, filters, setFilters, sort, setSort, filterCounts, pagination, onPage, isBusy, act, onOpenSapId, onOpenReopen, onOpenCancel, onReview, answerFiltered = false }) {
   // The student open in the window, and the part of them open (kept moving from one student to the next).
   const [openId, setOpenId] = useState(null);
   const [part, setPart] = useState('details');
@@ -831,11 +834,12 @@ function StudentsSection({ test, rows, pool, counts, query, setQuery, filters, s
                   Status
                   {/* What each status icon means; each also says so on hover. */}
                   <InfoTip label="What the status icons mean">
+                    <p className="state-legend-note is-lead">Each row shows one sign: the most serious problem (red, then orange), or where they stand when all is well. Hover or tap it to see all of that student&apos;s signs.</p>
                     <p className="state-legend-title">Where they stand</p>
                     <ul className="state-legend">
                       {STATE_LEGEND.map(([id, look]) => <li key={id}><StateChip state={id}/>{look.label}</li>)}
                     </ul>
-                    <p className="state-legend-title">Signs beside it</p>
+                    <p className="state-legend-title">Other signs</p>
                     <ul className="state-legend">
                       {SIGN_LEGEND.map((sign) => (
                         <li key={sign.label}>
@@ -844,7 +848,6 @@ function StudentsSection({ test, rows, pool, counts, query, setQuery, filters, s
                         </li>
                       ))}
                     </ul>
-                    <p className="state-legend-note">Hover any icon in a row for what it means for that student.</p>
                   </InfoTip>
                 </span>
               </th>
@@ -862,6 +865,7 @@ function StudentsSection({ test, rows, pool, counts, query, setQuery, filters, s
                 isBusy={isBusy}
                 openSapId={onOpenSapId}
                 openReopen={onOpenReopen}
+                openCancel={onOpenCancel}
                 onOpen={() => openStudent(registration.id)}
               />
             ))}
@@ -875,7 +879,7 @@ function StudentsSection({ test, rows, pool, counts, query, setQuery, filters, s
       {openId && (
         <StudentModal test={test} rows={rows} pool={pool} openId={openId} setOpenId={setOpenId} part={part} setPart={setPart}
           query={query} setQuery={setQuery} filters={filters} setFilters={setFilters} sort={sort} setSort={setSort}
-          filterCounts={filterCounts} pagination={pagination} isBusy={isBusy} act={act} onOpenSapId={onOpenSapId} onOpenReopen={onOpenReopen}
+          filterCounts={filterCounts} pagination={pagination} isBusy={isBusy} act={act} onOpenSapId={onOpenSapId} onOpenReopen={onOpenReopen} onOpenCancel={onOpenCancel}
           onReview={onReview ? (id) => { setOpenId(null); onReview(id); } : null} onClose={() => setOpenId(null)}/>
       )}
     </section>
@@ -893,6 +897,8 @@ function BulkAttemptMenu({ test, rows, query, filters, pagination, isBusy, act }
   const started = rows.filter((row) => row.attemptStatus);
   const ids = (list) => ({ registrationIds: list.map((row) => row.id) });
   const plural = (count) => `${count} student${count === 1 ? '' : 's'}`;
+  // Resuming, reviving and restarting all need the test open: once it has ended, no menu at all (like Registration actions).
+  if (test.isClosed) return null;
   return (
     <ActionMenu
       label="Attempt actions"
@@ -913,7 +919,8 @@ function BulkAttemptMenu({ test, rows, query, filters, pagination, isBusy, act }
           tone: 'ok',
           onSelect: () => act('attempts/bulk/resume', `Revive ${plural(locked.length)} shown? Their end time does not move.`, ids(locked))
         },
-        started.length > 0 && {
+        // A blank paper needs the test open (the server refuses it on a closed one).
+        !test.isClosed && started.length > 0 && {
           label: `Restart ${started.length} attempt${started.length === 1 ? '' : 's'}`,
           icon: RotateCcw,
           danger: true,
@@ -937,13 +944,13 @@ function freezeQuestion(counts) {
  * them one by one (modals/ResultReviewModal.jsx), take them to Excel and back,
  * and freeze them once the marks are final (or unfreeze them to change again).
  */
-function ResultsSection({ test, rows, pool, counts, query, setQuery, filters, setFilters, sort, setSort, filterCounts, pagination, onPage, isBusy, showToast, onReview, onUploadMarks, onFreeze, onEmail, onRelease, onHold, answerFiltered = false }) {
+function ResultsSection({ test, rows, pool, counts, query, setQuery, filters, setFilters, sort, setSort, filterCounts, pagination, onPage, isBusy, showToast, onReview, onUploadMarks, onFreeze, onEmail, onRelease, onHold, act, onOpenSapId, onOpenReopen, onOpenCancel, answerFiltered = false }) {
   const frozen = Boolean(test.resultsFrozenAt);
   return (
     <section className="card students-card is-compact results-section">
       <TableToolbar
         title="Results"
-        summary={`${counts.submitted} submitted · ${frozen ? 'results frozen' : `${counts.awaitingMarking} awaiting marking`}${sortNote(RESULT_SORTS, sort)}`}
+        summary={`${counts.submitted} submitted${counts.cancelled ? ` · ${counts.cancelled} cancelled` : ''} · ${frozen ? 'results frozen' : `${counts.awaitingMarking} awaiting marking`}${sortNote(RESULT_SORTS, sort)}`}
         query={query} setQuery={setQuery} filters={filters} setFilters={setFilters}
         groups={RESULT_FILTERS} pool={pool} filterCounts={filterCounts} pagination={pagination} filterTitle="Sort & filter results" allLabel="All submitted"
         sorts={RESULT_SORTS} sort={sort} onSort={setSort}
@@ -991,7 +998,8 @@ function ResultsSection({ test, rows, pool, counts, query, setQuery, filters, se
           </thead>
           <tbody>
             {rows.map((registration) => (
-              <ResponseRow key={registration.id} registration={registration} isBusy={isBusy} frozen={frozen} onReview={(row) => onReview(row.id)}/>
+              <ResponseRow key={registration.id} test={test} registration={registration} isBusy={isBusy} frozen={frozen} onReview={(row) => onReview(row.id)}
+                act={act} openSapId={onOpenSapId} openReopen={onOpenReopen} openCancel={onOpenCancel}/>
             ))}
           </tbody>
         </table>
@@ -1269,7 +1277,7 @@ export function DashboardScreen({ code, area = 'quizzes', answerFilter = '', nav
       let next = dashboard;
       if (!document.hidden && !busyRef.current && !typingRef.current) next = await load(true) || next;
       const live = next?.test?.isStarted && !next?.test?.isClosed;
-      const attention = live || (next?.counts?.pending || 0) > 0;
+      const attention = live || (!next?.test?.isClosed && (next?.counts?.pending || 0) > 0);
       // EventSource is the normal fast path. This is deliberately only a
       // safety net for captive portals and old proxies, not a class-wide
       // five-second MongoDB poll during an exam.
@@ -1359,6 +1367,7 @@ export function DashboardScreen({ code, area = 'quizzes', answerFilter = '', nav
     pending: all.filter((row) => row.status === 'pending').length,
     started: all.filter((row) => row.attemptStatus).length,
     submitted: all.filter((row) => row.attemptStatus === 'submitted').length,
+    cancelled: all.filter((row) => row.attemptStatus === 'submitted' && row.status === 'rejected').length,
     awaitingMarking: all.filter((row) => row.attemptStatus === 'submitted' && awaitingMarking(row)).length,
     // Still writing on time a pause gave back (or still paused): the automatic end waits for them.
     owedTime: all.filter((row) => row.attemptStatus === 'in_progress' && (row.isPaused || row.extraMs > 0)).length,
@@ -1448,7 +1457,12 @@ export function DashboardScreen({ code, area = 'quizzes', answerFilter = '', nav
         </div>
         {/* Released anyway, or frozen: the Results tab no longer flags papers to mark. */}
         <div className="dashboard-section-nav">
-          <Tabs area={area} tab={tab} onSelect={setTab} counts={test.releaseUnmarked || test.resultsFrozenAt ? { ...classCounts, awaitingMarking: 0 } : classCounts}/>
+          {/* Ended: nobody waiting can be let in any more, so the Students tab asks for no decision. */}
+          <Tabs area={area} tab={tab} onSelect={setTab} counts={{
+            ...classCounts,
+            ...(test.releaseUnmarked || test.resultsFrozenAt ? { awaitingMarking: 0 } : {}),
+            ...(test.isClosed ? { pending: 0 } : {})
+          }}/>
           <button className="button button-secondary dashboard-area-link" type="button"
             onClick={() => (area === 'results' ? matching(answerFilterParam ? 'students' : 'test')
               // Results opens on its Analysis; a matching group carries on to the matching papers.
@@ -1499,6 +1513,7 @@ export function DashboardScreen({ code, area = 'quizzes', answerFilter = '', nav
           act={act}
           onOpenSapId={(row) => { if (!isBusy) setModal({ type: 'sap', registration: row }); }}
           onOpenReopen={(row) => { if (!isBusy) setModal({ type: 'reopen', registration: row }); }}
+          onOpenCancel={(row) => { if (!isBusy) setModal({ type: 'cancel', registration: row }); }}
           onReview={openReview}
           answerFiltered={Boolean(listAnswerFilter)}
         />
@@ -1521,6 +1536,11 @@ export function DashboardScreen({ code, area = 'quizzes', answerFilter = '', nav
           onEmail={() => setModal('email')}
           onRelease={counts.awaitingMarking > 0 && !test.releaseUnmarked ? () => setModal('release') : () => act('results/release')}
           onHold={() => act('results/unmarked', 'Hide marks from students whose short answers are not marked yet?', { show: false })}
+          // Each paper's ⋮: the student's own choices, as in the Students list.
+          act={act}
+          onOpenSapId={(row) => { if (!isBusy) setModal({ type: 'sap', registration: row }); }}
+          onOpenReopen={(row) => { if (!isBusy) setModal({ type: 'reopen', registration: row }); }}
+          onOpenCancel={(row) => { if (!isBusy) setModal({ type: 'cancel', registration: row }); }}
           answerFiltered={Boolean(listAnswerFilter)}
         />
       )}
@@ -1540,6 +1560,7 @@ export function DashboardScreen({ code, area = 'quizzes', answerFilter = '', nav
         <StudentLookup key={lookup.registrationId} code={code} test={test} whole={fits && (!answerFilterParam || listAnswerFilter) ? whole.data : null} start={lookup} isBusy={isBusy} act={act} answerFilter={answerFilterParam}
           onOpenSapId={(row) => { if (!isBusy) setModal({ type: 'sap', registration: row }); }}
           onOpenReopen={(row) => { if (!isBusy) setModal({ type: 'reopen', registration: row }); }}
+          onOpenCancel={(row) => { if (!isBusy) setModal({ type: 'cancel', registration: row }); }}
           onReview={(registrationId) => { setLookup(null); openReview(registrationId); }} onClose={() => setLookup(null)}/>
       )}
       {modal === 'upload-marks' && <UploadMarksModal code={code} onClose={closeModal} onSaved={() => { void load(); }} showToast={showToast}/>}
@@ -1548,6 +1569,11 @@ export function DashboardScreen({ code, area = 'quizzes', answerFilter = '', nav
         onSaved={(response) => { applyActionResult(response); scheduleReconcile(); }} showToast={showToast}/>}
       {modal === 'restart' && <RestartQuizModal code={code} test={test} counts={counts} onClose={closeModal} onSaved={(response) => { applyActionResult(response); scheduleReconcile(); }} showToast={showToast}/>}
       {modal?.type === 'sap' && <SapIdModal code={code} registration={modal.registration} onClose={closeModal} onSaved={(response) => { applyActionResult(response); scheduleReconcile(); }} showToast={showToast}/>}
+      {/* Cancel result: a handed-in paper's result voided, with the teacher's reason (rejected after hand-in). */}
+      {modal?.type === 'cancel' && (
+        <CancelResultDialog registration={modal.registration} onClose={closeModal}
+          onConfirm={(reason) => { const { id } = modal.registration; closeModal(); act(`registrations/${id}/reject`, null, { reason }); }}/>
+      )}
       {modal?.type === 'reopen' && <ReopenPaperModal code={code} test={test} registration={modal.registration} onClose={closeModal} onSaved={(response) => { applyActionResult(response); scheduleReconcile(); }} showToast={showToast}/>}
       {/* Frozen results: the paper is shown, not marked. */}
       {modal?.type === 'analysis' && <StudentAnalysisModal code={code} registration={modal.registration} onClose={closeModal} onSaved={load} showToast={showToast} showIntegrity={false} readOnly={Boolean(test.resultsFrozenAt)}/>}

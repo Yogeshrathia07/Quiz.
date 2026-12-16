@@ -10,8 +10,10 @@ const realWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
  * reading - with the next of `replies`: a fix, an error ({ code }), 'never'
  * (a question nobody answers), or a list of [ms, fix or error] steps, the
  * way a watch reports fix after fix. `asked.cleared` lists the watches ended.
+ * `permission`: what the browser says of its location permission
+ * ('prompt', 'granted'...); left out, it will not say.
  */
-function phone(replies, { userAgent = 'Mozilla/5.0 (Linux; Android 14) Chrome/128 Mobile', secure = true } = {}) {
+function phone(replies, { userAgent = 'Mozilla/5.0 (Linux; Android 14) Chrome/128 Mobile', secure = true, permission } = {}) {
   const asked = [];
   asked.cleared = [];
   const watches = new Map();
@@ -24,6 +26,7 @@ function phone(replies, { userAgent = 'Mozilla/5.0 (Linux; Android 14) Chrome/12
     value: {
       userAgent,
       maxTouchPoints: 5,
+      ...(permission ? { permissions: { query: async ({ name }) => ({ state: name === 'geolocation' ? permission : 'prompt' }) } } : {}),
       geolocation: {
         getCurrentPosition(ok, fail, options) {
           asked.push({ ...options, watch: false });
@@ -55,6 +58,28 @@ test('a location request that never answers gives up instead of hanging', async 
   const started = Date.now();
   await assert.rejects(getBrowserLocation({ patienceMs: 50 }), (error) => error instanceof LocationProblem && error.reason === 'timeout');
   assert.ok(Date.now() - started < 1_000);
+});
+
+test('a question still open when time runs out is "not answered", not "took too long"', async () => {
+  phone(['never', 'never'], { permission: 'prompt' });
+  const phoneError = await getBrowserLocation({ patienceMs: 50 }).catch((error) => error);
+  assert.equal(phoneError.reason, 'unanswered');
+  assert.equal(phoneError.title, 'The location question was not answered');
+  assert.ok(phoneError.steps.some((step) => /location icon in the address bar/.test(step)));
+  assert.ok(!phoneError.steps.some((step) => /GPS|Wi-Fi|window|basement|Settings/.test(step)), 'nothing to change in Settings, and nothing about signal');
+
+  phone(['never', 'never'], { permission: 'prompt', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/128 Safari/537.36' });
+  const laptop = await getBrowserLocation({ patienceMs: 50 }).catch((error) => error);
+  assert.equal(laptop.reason, 'unanswered');
+  assert.match(laptop.steps[0], /^Chrome may still be asking: click the location icon/);
+  assert.match(laptop.steps[1], /^Nothing there\? Click/);
+
+  // Allowed, and still nothing: that one really is slow.
+  phone(['never', 'never'], { permission: 'granted' });
+  assert.equal((await getBrowserLocation({ patienceMs: 50 }).catch((error) => error)).reason, 'timeout');
+  // A browser that will not say keeps the old answer.
+  phone(['never', 'never']);
+  assert.equal((await getBrowserLocation({ patienceMs: 50 }).catch((error) => error)).reason, 'timeout');
 });
 
 test('no GPS fix indoors: the network position is used instead', async () => {

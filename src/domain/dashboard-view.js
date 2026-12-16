@@ -75,6 +75,8 @@ export function dashboardCounts(rows, perStudent = false) {
     pending: rows.filter((row) => row.status === 'pending').length,
     started: rows.filter((row) => row.attemptStatus).length,
     submitted: rows.filter((row) => row.attemptStatus === 'submitted').length,
+    // Handed in, then the result cancelled by the teacher: listed, never counted in the class figures.
+    cancelled: rows.filter((row) => row.attemptStatus === 'submitted' && row.status === 'rejected').length,
     awaitingMarking: rows.filter((row) => row.attemptStatus === 'submitted' && row.manualTotal > row.manualGraded).length,
     owedTime: rows.filter((row) => row.attemptStatus === 'in_progress' && (row.isPaused || row.extraMs > 0)).length,
     handedInByClose: rows.filter((row) => row.attemptStatus === 'submitted' && row.submittedBy === 'admin').length,

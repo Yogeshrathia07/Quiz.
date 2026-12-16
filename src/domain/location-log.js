@@ -21,7 +21,7 @@ export const ENTRY_LOG_MAX = 20;
  * from too far away, on a location too vague to tell, or with no location at
  * all, for the reason the page found (client/src/lib/geo.js).
  */
-export const ENTRY_RESULTS = ['allowed', 'excepted', 'outside', 'imprecise', 'denied', 'inapp', 'unavailable', 'timeout', 'insecure', 'unsupported', 'unknown'];
+export const ENTRY_RESULTS = ['allowed', 'excepted', 'outside', 'imprecise', 'denied', 'unanswered', 'inapp', 'unavailable', 'timeout', 'insecure', 'unsupported', 'unknown'];
 
 const EARTH_RADIUS_METERS = 6_371_000;
 
@@ -145,6 +145,7 @@ const TAKEN = { start: 'at Begin', timer: 'regular check', question: 'changed qu
 /** Why a try at Begin had no location, as the page found it (client/src/lib/geo.js). */
 export const NO_LOCATION_WORDS = {
   denied: 'location permission refused',
+  unanswered: 'the location question was not answered',
   inapp: 'opened inside another app, which cannot share location',
   unavailable: 'the device could not find its location',
   timeout: 'finding the location took too long',

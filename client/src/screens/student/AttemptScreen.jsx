@@ -24,11 +24,14 @@ import { InfoTip } from '../../components/InfoTip.jsx';
 import { centerCurrentQuestion, QuestionPalette } from './QuestionPalette.jsx';
 import { QuestionPaper } from './QuestionPaper.jsx';
 import { QuestionList } from './QuestionList.jsx';
+import { clearFiles, pendingCount as pendingFileCount, resumeFiles } from '../../lib/answer-uploads.js';
 import { ExamSplitDivider } from './ExamSplitDivider.jsx';
 import { DEFAULT_EXAM_SPLIT } from './exam-split.js';
 import { LockedAttempt, PausedAttempt } from './StatusScreens.jsx';
 import { ResultScreen } from './ResultScreen.jsx';
 import { ExamHeader } from './ExamHeader.jsx';
+import { SectionBar, SectionWait } from './SectionBar.jsx';
+import { sectionProgress, withAnswerLimits } from './section-limits.js';
 import { loadImage, useImagesSettled } from '../../components/QuestionImage.jsx';
 import { SubmissionProgress } from './SubmissionProgress.jsx';
 import { createSubmissionFlight, retrySubmission } from './submission-progress.js';
@@ -185,12 +188,14 @@ function Arrow({ back = false }) {
  * time is a button that opens it again; nothing else here can be clicked.
  * `answered`: whether the open question is answered, as this screen has it.
  */
-function StrictDots({ strict, answered: openAnswered, disabled, onGo }) {
+function StrictDots({ strict, answered: openAnswered, disabled, onGo, label = null }) {
   const rail = useRef(null);
   useEffect(() => { centerCurrentQuestion(rail.current); }, [strict.index]);
   const reached = strict.reached ?? strict.index + 1;
+  // Its number on the paper: a forward-only section's track gives them (ForwardDots).
+  const numberAt = (position) => strict.track?.[position]?.number ?? position + 1;
   return (
-    <div className="q-dots strict-dots" role="group" aria-label={`Question ${strict.index + 1} of ${strict.total}`} ref={rail}>
+    <div className="q-dots strict-dots" role="group" aria-label={label || `Question ${strict.index + 1} of ${strict.total}`} ref={rail}>
       {Array.from({ length: strict.total }, (_unused, position) => {
         const open = position === strict.index;
         // A page from before `track` (cached across an update): only whether each one closed.
@@ -204,19 +209,30 @@ function StrictDots({ strict, answered: openAnswered, disabled, onGo }) {
         if (strict.previous && seen && !open && !dot?.final) {
           return (
             <button key={position} type="button" className={`${classes} can-go`} disabled={disabled} onClick={() => onGo(position)}
-              aria-label={`Question ${position + 1}, ${state}. Go back to it`}>
-              {position + 1}
+              aria-label={`Question ${numberAt(position)}, ${state}. Go back to it`}>
+              {numberAt(position)}
             </button>
           );
         }
         return (
           <span key={position} className={classes} title={seen && !open ? (answered ? 'Answered' : 'Not answered') : undefined} aria-current={open ? 'step' : undefined}>
-            {position + 1}<span className="sr-only">, {state}</span>
+            {numberAt(position)}<span className="sr-only">, {state}</span>
           </span>
         );
       })}
     </div>
   );
+}
+
+/**
+ * A forward-only section (src/domain/sections.js): its questions by their
+ * numbers on the paper - the ones left behind, answered or not, the open one,
+ * and the ones ahead. Nothing here opens a question: the paper only goes on.
+ */
+function ForwardDots({ section, answered }) {
+  const track = section.track || [];
+  const strict = { index: section.at, total: track.length, reached: section.at + 1, previous: false, track: track.map((entry) => ({ ...entry, final: true })) };
+  return <StrictDots strict={strict} answered={answered} disabled onGo={() => {}} label={`${section.name}: question ${section.at + 1} of ${track.length}, forward only`}/>;
 }
 
 /**
@@ -918,6 +934,18 @@ export function AttemptScreen({ code, initialAttempt = null, microsoft = null, s
     setSaving(true);
   }, []);
 
+  // A file-upload question: the files the server now holds, shown at once (answered, in the navigator too).
+  const setQuestionFiles = useCallback((questionId, files) => {
+    setAttempt((current) => (current?.questions ? {
+      ...current,
+      questions: current.questions.map((entry) => (entry.id === questionId ? { ...entry, files, answered: files.length > 0 } : entry))
+    } : current));
+  }, []);
+  const showProblem = useCallback((message) => showToast(message, 'warn'), [showToast]);
+  // Files picked before a reload (or a flat battery) are still on this device: they go on sending.
+  const attemptIdForFiles = attempt?.status === 'in_progress' ? attempt.id : null;
+  useEffect(() => { if (attemptIdForFiles) void resumeFiles(attemptIdForFiles); }, [attemptIdForFiles]);
+
   /* ---------------------------------------------------------- the attempt UI */
 
   useEffect(() => {
@@ -1353,7 +1381,26 @@ export function AttemptScreen({ code, initialAttempt = null, microsoft = null, s
     if (openId === expired && Number.isFinite(endsAt) && endsAt - serverNow() > 2_000) setExpiredId(null);
   }, [attempt, early, openId]);
 
-  const questions = useMemo(() => applyPending(viewAttempt?.questions, pending), [viewAttempt?.questions, pending]);
+  // Sections (src/domain/sections.js): one at a time (`attempt.section`), or moved between freely. Their
+  // "answer any N" holds questions back here at once (section-limits.js); a section whose time ran out on
+  // this screen is final here while its move reaches the server.
+  const sectionState = attempt?.status === 'in_progress' ? attempt.section || null : null;
+  const [expiredSectionId, setExpiredSectionId] = useState(null);
+  const pendingQuestions = useMemo(() => applyPending(viewAttempt?.questions, pending), [viewAttempt?.questions, pending]);
+  // Forward only inside it: one question here, the section's answers left behind counted by the server.
+  const forward = Boolean(sectionState?.forward && !sectionState.waiting);
+  const carried = useMemo(() => (forward ? { [sectionState.id]: Number(sectionState.answeredBefore) || 0 } : null),
+    [forward, sectionState?.id, sectionState?.answeredBefore]); // eslint-disable-line react-hooks/exhaustive-deps
+  const questions = useMemo(() => {
+    const limited = withAnswerLimits(pendingQuestions, attempt?.sections || [], carried);
+    return sectionState && expiredSectionId === sectionState.id ? limited.map((question) => ({ ...question, locked: true })) : limited;
+  }, [pendingQuestions, attempt?.sections, sectionState?.id, expiredSectionId, carried]); // eslint-disable-line react-hooks/exhaustive-deps
+  const progress = useMemo(() => sectionProgress(questions, attempt?.sections || [], carried), [questions, attempt?.sections, carried]);
+  // A section opened: its first question not answered yet.
+  const openSectionKey = sectionState && !sectionState.waiting ? sectionState.id : null;
+  useEffect(() => {
+    if (openSectionKey !== null) setIndex(landingIndex(attemptRef.current?.questions || []));
+  }, [openSectionKey]);
   // How sending stands, shown beside every question number (QuestionPaper SaveState).
   const hasUnsent = pending.size > 0;
   const [sendingStuck, setSendingStuck] = useState(false);
@@ -1365,7 +1412,8 @@ export function AttemptScreen({ code, initialAttempt = null, microsoft = null, s
   // Offline - or the browser still has a network, so it is the test server that cannot be reached.
   const connection = online ? (sendingStuck ? 'stuck' : 'online')
     : typeof navigator !== 'undefined' && navigator.onLine ? 'server' : 'offline';
-  const showAll = attempt?.questionLayout === 'all';
+  // A forward-only section shows its one open question, whatever the paper's layout.
+  const showAll = attempt?.questionLayout === 'all' && !forward;
   const current = questions[Math.min(index, Math.max(0, questions.length - 1))];
   const openCount = questions.filter((question) => !question.answered).length;
   const scrollToQuestion = (target) => {
@@ -1404,7 +1452,7 @@ export function AttemptScreen({ code, initialAttempt = null, microsoft = null, s
         }))) return;
       }
       if (!active()) return;
-      phase(pendingRef.current.size ? 'saving' : 'preparing');
+      phase(pendingRef.current.size || pendingFileCount(job.id) ? 'saving' : 'preparing');
       // Nothing is handed in over an unsent answer. Saving keeps its existing
       // durable queue/backoff; the dialog now waits rather than warning and
       // making the student press Submit again after a slow connection.
@@ -1413,6 +1461,8 @@ export function AttemptScreen({ code, initialAttempt = null, microsoft = null, s
       const settled = await settleAnswers();
       if (!settled) phase('waiting');
       while (active() && pendingRef.current.size && attemptRef.current?.status === 'in_progress' && !attemptRef.current.timeOver && !attemptRef.current.paused && !attemptRef.current.isLocked) await wait(250);
+      // Files for file-upload questions still on their way: nothing is handed in over one either.
+      while (active() && pendingFileCount(job.id) && attemptRef.current?.status === 'in_progress' && !attemptRef.current.timeOver && !attemptRef.current.paused && !attemptRef.current.isLocked) await wait(250);
       if (!active() || attemptRef.current?.status !== 'in_progress' || attemptRef.current.timeOver || attemptRef.current.paused || attemptRef.current.isLocked) return;
       phase('sending');
       job.requestSent = true;
@@ -1433,6 +1483,7 @@ export function AttemptScreen({ code, initialAttempt = null, microsoft = null, s
       }
       clearCache(storage, job.id);
       void clearDurable();
+      void clearFiles(job.id);
       writePresence(job.id, []);
       setAttempt(response.attempt);
     } catch (error) {
@@ -1522,6 +1573,88 @@ export function AttemptScreen({ code, initialAttempt = null, microsoft = null, s
     }
   }, [flush, flushPresence, loadAttempt, clearDurable]);
   useEffect(() => { if (attempt?.timeOver && attempt.status === 'in_progress') autoSubmit(); }, [attempt?.timeOver, attempt?.status, autoSubmit]);
+
+  // Sections one at a time: finish the open section and open the next - by the
+  // student's Next section (asked first), or by its clock (`auto`). Answers still
+  // on this device go first. The section id tells the server which one is meant,
+  // so a repeat never closes one not sat.
+  const sectionMoving = useRef(false);
+  const [movingSection, setMovingSection] = useState(false);
+  const moveSection = useCallback(async ({ auto = false } = {}) => {
+    const state = attemptRef.current?.section;
+    const attemptId = attemptIdRef.current;
+    if (!state || state.waiting || sectionMoving.current || !attemptId || attemptRef.current?.status !== 'in_progress') return;
+    sectionMoving.current = true;
+    setMovingSection(true);
+    try {
+      await settleAnswers(auto ? 8_000 : 5_000);
+      for (let round = 0; round < 5; round += 1) {
+        try {
+          const response = await post(`/api/test-attempts/${attemptId}/next-section`, { sectionId: state.id, ...(auto ? { auto: true } : {}) });
+          if (response.attempt.status === 'submitted') {
+            // Its time ran out on the last section: the paper is handed in.
+            clearCache(storage, attemptId);
+            void clearDurable();
+            writePresence(attemptId, []);
+          }
+          setAttempt(response.attempt);
+          setIndex(0);
+          return;
+        } catch (error) {
+          // The server still has time on it (given back for an outage, say): it carries on here.
+          if (error.code === 'SECTION_OPEN') { setExpiredSectionId(null); await loadAttempt(); return; }
+          if (isSignedOut(error)) { setSignedOut(error.message); return; }
+          if (!isRetryable(error)) { if (!auto) showToast(error.message); await loadAttempt(); return; }
+          await wait(retryDelay(round));
+        }
+      }
+      // Still out of reach: the server moves the paper on by itself when its time is up; the next look shows it.
+      await loadAttempt();
+    } finally {
+      sectionMoving.current = false;
+      setMovingSection(false);
+    }
+  }, [settleAnswers, loadAttempt, showToast, clearDurable]);
+  // A forward-only section: leave the open question for the next one - final
+  // from then on. Answers on this device go first; `at` tells the server which
+  // question is meant, so a repeat never skips one.
+  const [movingQuestion, setMovingQuestion] = useState(false);
+  const moveInSection = useCallback(async () => {
+    const state = attemptRef.current?.section;
+    const attemptId = attemptIdRef.current;
+    if (!state?.forward || state.waiting || sectionMoving.current || !attemptId || attemptRef.current?.status !== 'in_progress') return;
+    sectionMoving.current = true;
+    setMovingQuestion(true);
+    try {
+      if (!(await settleAnswers(5_000))) {
+        // Moving on makes the answer final: never before it has reached the server.
+        showToast('Your answer has not reached the server yet. Check the connection and try again.');
+        return;
+      }
+      for (let round = 0; round < 5; round += 1) {
+        try {
+          const response = await post(`/api/test-attempts/${attemptId}/section-question-next`, { sectionId: state.id, at: state.at });
+          setAttempt(response.attempt);
+          setIndex(0);
+          return;
+        } catch (error) {
+          if (isSignedOut(error)) { setSignedOut(error.message); return; }
+          if (!isRetryable(error)) { showToast(error.message); await loadAttempt(); return; }
+          await wait(retryDelay(round));
+        }
+      }
+      showToast('Cannot reach the server to open the next question. Try again in a moment.');
+    } finally {
+      sectionMoving.current = false;
+      setMovingQuestion(false);
+    }
+  }, [settleAnswers, loadAttempt, showToast]);
+  const sectionExpired = useCallback(() => {
+    const state = attemptRef.current?.section;
+    if (!state || state.waiting) return;
+    setExpiredSectionId(state.id);
+    void moveSection({ auto: true });
+  }, [moveSection]);
   useEffect(() => {
     if (!attempt?.timeOver || !confirmRequest) return;
     confirmRequest.resolve(false);
@@ -1778,11 +1911,48 @@ export function AttemptScreen({ code, initialAttempt = null, microsoft = null, s
   if (deviceBlocked) return <DeviceNotAllowed test={{ code, title: attempt.title }} rule={attempt.devices} check={deviceCheck} stage="paper" showToast={showToast}/>;
   if (attempt.paused) return <PausedAttempt attempt={attempt} reload={loadAttempt}/>;
   if (attempt.isLocked) return <LockedAttempt attempt={attempt} reload={loadAttempt}/>;
+  if (sectionState?.waiting) return <SectionWait section={sectionState} serverTime={attempt.serverTime} onOpen={loadAttempt}/>;
   if (!current) return <div className="empty card">Preparing your questions…</div>;
 
   const strict = viewAttempt.strict || null;
-  const answeredCount = strict ? attempt.answeredQuestionCount : questions.length - openCount;
-  const totalCount = strict ? strict.total : questions.length;
+  // One section at a time: the whole paper's count - earlier sections from the server, this one as on this screen.
+  const sectionAnswered = questions.filter((question) => question.answered).length - (viewAttempt.questions || []).filter((question) => question.answered).length;
+  const answeredCount = strict ? attempt.answeredQuestionCount : sectionState ? (attempt.answeredQuestionCount || 0) + sectionAnswered : questions.length - openCount;
+  const totalCount = strict ? strict.total : sectionState ? attempt.totalQuestions : questions.length;
+  // Sections moved between freely: the bar follows the question on screen (a one-page paper has its headings instead).
+  const freeSections = sectionState ? [] : attempt.sections || [];
+  const barEntry = sectionState ? progress.get(sectionState.id) : !showAll && freeSections.length ? progress.get(current.sectionId) : null;
+  const nextSectionButton = Boolean(sectionState && !sectionState.last);
+  const askNextSection = async () => {
+    if (!sectionState || manualSubmission.current || sectionMoving.current || strictConfirming.current || confirmRequest || submitting) return;
+    strictConfirming.current = true;
+    try {
+      const entry = progress.get(sectionState.id);
+      const open = entry?.answerLimit ? Math.max(0, entry.answerLimit - entry.answered) : questions.filter((question) => !question.answered).length;
+      const ok = await askToConfirm({
+        title: `Finish ${sectionState.name}?`,
+        message: `${open ? `${open} question${open === 1 ? ' is' : 's are'} not answered. ` : ''}You cannot come back to ${sectionState.name} after this.`,
+        confirmLabel: sectionState.next ? `Go to ${sectionState.next.name}` : 'Finish section',
+        cancelLabel: 'Stay here',
+        danger: open > 0
+      });
+      if (!ok || attemptRef.current?.status !== 'in_progress' || attemptRef.current.timeOver) return;
+      void moveSection();
+    } finally { strictConfirming.current = false; }
+  };
+  // Forward only: Next question. Moving on from one not answered is asked first - unless "answer any N" holds it.
+  const askNextQuestion = async () => {
+    if (!forward || manualSubmission.current || sectionMoving.current || strictConfirming.current || confirmRequest || submitting) return;
+    strictConfirming.current = true;
+    try {
+      if (!current.answered && !current.limitReached) {
+        const ok = await askToConfirm({ title: 'Skip this question?', message: 'You cannot come back to it.', confirmLabel: 'Skip it', cancelLabel: 'Stay here', danger: true });
+        if (!ok) return;
+      }
+      if (attemptRef.current?.status !== 'in_progress' || attemptRef.current.timeOver) return;
+      void moveInSection();
+    } finally { strictConfirming.current = false; }
+  };
   // Nothing can open after this one: Next hands the paper in. (A page from
   // before `forwardTo`: the last question.)
   const isLastStrict = strict && (strict.forwardTo !== undefined ? strict.forwardTo === null : strict.index >= strict.total - 1);
@@ -1861,9 +2031,14 @@ export function AttemptScreen({ code, initialAttempt = null, microsoft = null, s
 
       {strict
         ? <StrictDots strict={strict} answered={Boolean(current.answered)} disabled={!canGoBack} onGo={goBack}/>
-        : <QuestionPalette questions={questions} currentIndex={showAll ? -1 : current.index} onSelect={showAll ? scrollToQuestion : selectQuestion}/>}
+        : forward ? <ForwardDots section={sectionState} answered={Boolean(current.answered)}/>
+        : <QuestionPalette questions={questions} currentIndex={showAll ? -1 : current.index} onSelect={showAll ? scrollToQuestion : selectQuestion} sections={freeSections}/>}
 
       <div className="exam-notices">
+        {/* The section being written: above the answers on a computer, under the numbers on a phone. */}
+        {(sectionState || barEntry) && (
+          <SectionBar section={sectionState} entry={barEntry} serverTime={attempt.serverTime} held={paused} onExpire={sectionExpired}/>
+        )}
         {strict && moveWaiting && !movingOn && !early && (
           <p className="notice" role="status">
             {expiredId === current.id
@@ -1895,7 +2070,7 @@ export function AttemptScreen({ code, initialAttempt = null, microsoft = null, s
 
       {/* Last, so it covers anything else: the whole paper waits for the server. */}
       {paused && !signedOut && !timeUp && !showSubmissionProgress && <ServerOfflineGate/>}
-      <div className={`exam-body${shielded ? ' is-shielded' : ''}`} inert={paused || Boolean(submitting) || timeUp}>
+      <div className={`exam-body${shielded ? ' is-shielded' : ''}`} inert={paused || Boolean(submitting) || timeUp || movingSection || movingQuestion}>
         {shielded && (
           <div className="screenshot-shield" role="alert">
             <strong>Screenshots are not allowed</strong>
@@ -1903,13 +2078,21 @@ export function AttemptScreen({ code, initialAttempt = null, microsoft = null, s
           </div>
         )}
         {showAll
-          ? <QuestionList questions={questions} onSave={saveAnswer} connection={connection}/>
-          : <QuestionPaper key={current.id} question={strict && current.id === expiredId ? { ...current, locked: true } : current} total={totalCount} onSave={saveAnswer} flushRef={strict ? paperFlush : undefined} draftRef={strict ? paperDraft : undefined} connection={connection} splitPanes/>}
+          ? <QuestionList questions={questions} onSave={saveAnswer} connection={connection} attemptId={attempt?.id} onFiles={setQuestionFiles} showProblem={showProblem}
+            sections={freeSections} progress={progress} total={totalCount}/>
+          : <QuestionPaper key={current.id} question={strict && current.id === expiredId ? { ...current, locked: true } : current} total={totalCount} onSave={saveAnswer} flushRef={strict || forward ? paperFlush : undefined} draftRef={strict ? paperDraft : undefined} connection={connection} splitPanes
+            attemptId={attempt?.id} onFiles={setQuestionFiles} showProblem={showProblem}/>}
         {strict && movingOn && !early && (
           <div className="strict-switching" role="status">
             {movingTo !== null ? `Opening question ${movingTo + 1}…` : isLastStrict ? 'Submitting your paper…' : 'Opening the next question…'}
           </div>
         )}
+        {movingSection && (
+          <div className="strict-switching" role="status">
+            {sectionState?.next ? `Opening ${sectionState.next.name}…` : 'Finishing the section…'}
+          </div>
+        )}
+        {movingQuestion && <div className="strict-switching" role="status">Opening the next question…</div>}
       </div>
 
       {!showAll && <ExamSplitDivider value={examSplit} onChange={setExamSplit}/>}
@@ -1935,16 +2118,28 @@ export function AttemptScreen({ code, initialAttempt = null, microsoft = null, s
           )}
         </footer>
       ) : (
-      <footer className="exam-foot" inert={Boolean(submitting) || timeUp}>
-        {!showAll && (
+      <footer className={`exam-foot${forward ? ' strict-foot' : ''}`} inert={Boolean(submitting) || timeUp}>
+        {!showAll && !forward && (
           <button className="exam-arrow" type="button" aria-label="Previous question" disabled={current.index === 0} onClick={() => move(-1)}>
             <Arrow back/>
           </button>
         )}
-        <button className="exam-submit" type="button" disabled={Boolean(submitting)} onClick={() => submit()}>
-          {submitting === 'sending' ? 'Submitting…' : submitting ? 'Please wait…' : 'Submit test'}
-        </button>
-        {!showAll && (
+        {forward && !sectionState.lastQuestion ? (
+          // Forward only: the open question, then the next; Next section (or Submit) on the last one.
+          <button className="exam-submit" type="button" disabled={Boolean(submitting) || movingQuestion} onClick={askNextQuestion}>
+            {movingQuestion ? 'Please wait…' : 'Next question →'}
+          </button>
+        ) : nextSectionButton ? (
+          // One section at a time: the paper goes on section by section; Submit is on the last one.
+          <button className="exam-submit" type="button" disabled={Boolean(submitting) || movingSection} onClick={askNextSection}>
+            {movingSection ? 'Please wait…' : 'Next section →'}
+          </button>
+        ) : (
+          <button className="exam-submit" type="button" disabled={Boolean(submitting) || movingSection} onClick={() => submit()}>
+            {submitting === 'sending' ? 'Submitting…' : submitting ? 'Please wait…' : 'Submit test'}
+          </button>
+        )}
+        {!showAll && !forward && (
           <button className="exam-arrow is-next" type="button" aria-label="Next question" disabled={current.index === questions.length - 1} onClick={() => move(1)}>
             <Arrow/>
           </button>

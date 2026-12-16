@@ -16,7 +16,7 @@ import {
 import {
   GUEST_EMAIL_DOMAIN, hasLiveSession, isGuestAccount, issueSession, normalizeEmail, roleForEmail
 } from '../auth/portal-auth.js';
-import { finalizeAttempt, preparePaper, responsesAvailable, resultSummary } from './attempt-service.js';
+import { WITHHELD_MESSAGE, finalizeAttempt, marksWithheld, preparePaper, responsesAvailable, resultSummary, withheldSummary } from './attempt-service.js';
 import { classStats, standingIn } from './overview-service.js';
 import { paperMarks, paperScore } from '../domain/marks.js';
 import { startIfDue } from './test-lifecycle.js';
@@ -321,7 +321,8 @@ export async function myResults(req) {
   return {
     results: docs.flatMap((test) => (test.registrations || []).map((registration) => {
       const attempt = registration.attempt;
-      const summary = attempt?.status === 'submitted' ? resultSummary(test, attempt) : null;
+      // Rejected by the teacher: no marks, whatever the release (attempt-service marksWithheld).
+      const summary = attempt?.status !== 'submitted' ? null : marksWithheld(registration) ? withheldSummary() : resultSummary(test, attempt);
       return {
         code: test.code,
         title: test.title,
@@ -341,7 +342,8 @@ export async function myResults(req) {
         pendingMarks: summary?.released ? summary.pendingMarks || 0 : 0,
         message: summary && !summary.released ? summary.message : '',
         // Why the marks are not shown yet: 'admin' (waiting for release),
-        // 'after_quiz' (shown when the test ends) or 'manual' (being marked).
+        // 'after_quiz' (shown when the test ends), 'manual' (being marked) or
+        // 'rejected' (the teacher rejected their registration: not shown at all).
         waitingFor: summary && !summary.released ? summary.releaseMode : null,
         pendingManual: summary?.pendingManual || 0,
         canDownload: Boolean(summary?.canDownload)
@@ -359,6 +361,7 @@ export async function myResults(req) {
 async function myReleasedPaper(req, code) {
   const found = await submittedRegistrationFor(normalizeEmail(req.portalUser?.email), code);
   if (!found) throw new PublicTestError(404, 'You have no submitted attempt for this test.');
+  if (marksWithheld(found.registration)) throw new PublicTestError(403, WITHHELD_MESSAGE, 'REJECTED');
   if (!responsesAvailable(found.test, found.registration.attempt)) {
     throw new PublicTestError(403, 'Your responses can be downloaded once the test is closed and results are released.');
   }

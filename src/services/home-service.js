@@ -19,7 +19,8 @@ export async function homeSummary(req) {
   const marking = owned.filter((test) => !test.releaseUnmarked && !test.resultsFrozenAt);
   const managesUsers = canManageUsers(req.portalUser);
   const [pending, submitted, toMark, sessions, open, accountCount, facultyCount] = await Promise.all([
-    count({ status: 'pending' }),
+    // Requests still to decide: on tests not yet ended (nobody waiting can be let in to an ended one).
+    count({ status: 'pending' }, owned.filter((test) => !test.isClosed)),
     count({ 'attempt.status': 'submitted' }),
     // Handed in, with a written answer nobody has marked yet.
     count({ 'attempt.status': 'submitted', 'attempt.answers': { $elemMatch: { isCorrect: null, answeredAt: { $ne: null } } } }, marking),

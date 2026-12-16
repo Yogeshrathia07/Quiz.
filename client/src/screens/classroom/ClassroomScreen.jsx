@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  Archive, ArchiveRestore, ArrowLeft, BookOpen, CalendarClock, CalendarX, ClipboardList, Hourglass, LogOut, MoreVertical, Pencil, QrCode, RefreshCw, Trash2,
+  Archive, ArchiveRestore, ArrowLeft, BookOpen, CalendarClock, CalendarX, ClipboardCheck, ClipboardList, Hourglass, LogOut, MoreVertical, Pencil, QrCode, RefreshCw, Trash2,
   UserCheck, Users
 } from 'lucide-react';
 import { EXPIRY_SOON_DAYS, daysUntil, expiresIn, longDay } from '../../lib/expiry.js';
@@ -18,18 +18,20 @@ import { MaterialsPanel } from './MaterialsPanel.jsx';
 import { MembersPanel } from './MembersPanel.jsx';
 import { StudentQuizzes, TeacherQuizzes } from './ClassQuizzes.jsx';
 import { StudentAttendance, TeacherAttendance } from './ClassAttendance.jsx';
+import { StudentAssignments, TeacherAssignments } from './ClassAssignments.jsx';
 
 /** One class from inside: its teacher's view, or a student's. */
-export function ClassroomScreen({ code, tab, auth, go, showToast }) {
+export function ClassroomScreen({ code, tab, open = null, auth, go, showToast }) {
   return auth.user.role === 'admin'
     ? <TeacherClassroom code={code} tab={tab} go={go} showToast={showToast}/>
-    : <StudentClassroom code={code} tab={tab} go={go} showToast={showToast}/>;
+    : <StudentClassroom code={code} tab={tab} open={open} go={go} showToast={showToast}/>;
 }
 
 const TEACHER_TABS = [
   { id: 'materials', label: 'Materials', icon: BookOpen },
   { id: 'students', label: 'Students', icon: Users },
   { id: 'quizzes', label: 'Quizzes', icon: ClipboardList },
+  { id: 'assignments', label: 'Assignments', icon: ClipboardCheck },
   { id: 'attendance', label: 'Attendance', icon: UserCheck }
 ];
 const STUDENT_TABS = TEACHER_TABS.filter((entry) => entry.id !== 'students');
@@ -176,6 +178,7 @@ function TeacherClassroom({ code, tab, go, showToast }) {
       {active === 'materials' && <MaterialsPanel code={code} teacher classroom={classroom} onSettings={change} showToast={showToast}/>}
       {active === 'students' && <MembersPanel code={code} classroom={classroom} onChange={refresh} onSettings={change} showToast={showToast}/>}
       {active === 'quizzes' && <TeacherQuizzes code={code} classroom={classroom} go={go} onChange={refresh} onSettings={change} showToast={showToast}/>}
+      {active === 'assignments' && <TeacherAssignments code={code} go={go} onChange={refresh} showToast={showToast}/>}
       {active === 'attendance' && <TeacherAttendance code={code} classroom={classroom} go={go} onChange={refresh} onSettings={change} showToast={showToast}/>}
 
       {dialog === 'edit' && (
@@ -237,7 +240,7 @@ function TeacherClassroom({ code, tab, go, showToast }) {
  * where they stand on each, and their own attendance. A request the teacher
  * has not answered shows only that.
  */
-function StudentClassroom({ code, tab, go, showToast }) {
+function StudentClassroom({ code, tab, open, go, showToast }) {
   const path = studentClassPath(code);
   const reply = useCached(path);
   const [leaving, setLeaving] = useState(false);
@@ -279,6 +282,7 @@ function StudentClassroom({ code, tab, go, showToast }) {
         <>
           {active === 'materials' && <MaterialsPanel code={code} teacher={false} showToast={showToast}/>}
           {active === 'quizzes' && <StudentQuizzes quizzes={quizzes} go={go}/>}
+          {active === 'assignments' && <StudentAssignments code={code} go={go} showToast={showToast} open={open}/>}
           {active === 'attendance' && <StudentAttendance attendance={attendance} short={classroom.shortPercent}/>}
         </>
       )}

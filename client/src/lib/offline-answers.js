@@ -284,6 +284,13 @@ export function mergeAttemptState(current, response) {
     next.revision = undefined;
     next.questionsStale = true;
   }
+  // Sections one at a time moved on meanwhile (its time ran out), or - forward only - to its next question:
+  // the questions held here are the closed section's, or the question left.
+  else if (current.section && response.state.section && (current.section.index !== response.state.section.index
+    || current.section.waiting !== response.state.section.waiting || (current.section.at ?? 0) !== (response.state.section.at ?? 0))) {
+    next.revision = undefined;
+    next.questionsStale = true;
+  }
   return next;
 }
 

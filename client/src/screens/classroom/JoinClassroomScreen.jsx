@@ -57,15 +57,25 @@ export function JoinClassroomScreen({ joinCode, auth, onSignedIn, go, showToast 
 
   const { classroom, membership, open, isOwner } = preview;
   const status = membership?.status;
-  let body;
+  // Not signed in: what it is beside the login (one under the other on a phone), so the whole page fits on one screen.
   if (!auth?.user) {
-    body = (
-      <>
-        <p>Log in with your college account to join.</p>
-        <div className="cls-join-auth"><AuthForm microsoft={auth?.microsoft} returnTo={`/?join=${encodeURIComponent(joinCode)}`} onSignedIn={onSignedIn} showToast={showToast}/></div>
-      </>
+    return (
+      <section className="card cls-join-page is-sign-in">
+        <div className="cls-join-intro">
+          <span className="cls-empty-icon" aria-hidden="true"><School size={26}/></span>
+          <p className="cls-join-kicker">Join a classroom</p>
+          <h1>{classroom.title}</h1>
+          {classroom.ownerName && <p className="cls-join-teacher">{classroom.ownerName}</p>}
+          <p className="cls-join-prompt">Log in with your college account to join.</p>
+        </div>
+        <div className="cls-join-auth">
+          <AuthForm microsoft={auth?.microsoft} returnTo={`/?join=${encodeURIComponent(joinCode)}`} onSignedIn={onSignedIn} showToast={showToast} compact sideBySide/>
+        </div>
+      </section>
     );
-  } else if (isOwner) {
+  }
+  let body;
+  if (isOwner) {
     body = (
       <>
         <p>This is your classroom. Students who open this link join it.</p>

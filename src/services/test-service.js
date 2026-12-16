@@ -80,6 +80,10 @@ export async function createTest(req, raw) {
     locationRadiusMeters: input.locationRadiusMeters,
     resultReleaseMode: input.resultReleaseMode,
     resultsReleasedAt: null,
+    // Sections, if the test has them (domain/sections.js); [] for none.
+    sections: input.sections,
+    sectionsInOrder: input.sectionsInOrder,
+    sectionFlow: input.sectionFlow,
     createdAt: now(),
     // Short-answer questions are stored as `msq` with `manualGrading: true`.
     questions: input.questions.map((question, index) => ({
@@ -92,7 +96,11 @@ export async function createTest(req, raw) {
       timeSeconds: question.timeSeconds,
       // Its own marks; null follows its type's (domain/marks.js).
       marks: question.marks ?? null,
-      image: question.image ?? null
+      image: question.image ?? null,
+      // Answered with files (domain/answer-files.js); null for every other question.
+      upload: question.upload ?? null,
+      // Its section; null on a test without sections.
+      sectionId: question.sectionId ?? null
     }))
   };
   await tests().insertOne(doc);
@@ -110,7 +118,7 @@ export async function createTest(req, raw) {
  */
 export const LOCKED_ONCE_STARTED = [
   'questionMix', 'questionCount', 'shuffleQuestions', 'opensAt', 'startMode', 'durationMinutes', 'strictTiming', 'typeSeconds', 'questionTimes',
-  'questionDraw'
+  'questionDraw', 'sections', 'sectionsInOrder', 'sectionFlow'
 ];
 
 const LOCKED_LABELS = {
@@ -123,7 +131,10 @@ const LOCKED_LABELS = {
   strictTiming: 'strict timing',
   typeSeconds: 'the question times',
   questionTimes: 'the question times',
-  questionDraw: 'how questions are picked'
+  questionDraw: 'how questions are picked',
+  sections: 'the sections',
+  sectionsInOrder: 'the sections',
+  sectionFlow: 'moving through the sections'
 };
 
 /**
@@ -211,6 +222,10 @@ export async function updateTestSettings(req, code, raw = {}) {
     locationLatitude: raw.locationLatitude ?? test.locationLatitude,
     locationLongitude: raw.locationLongitude ?? test.locationLongitude,
     resultReleaseMode: raw.resultReleaseMode ?? test.resultReleaseMode,
+    // Sections are set with the questions (Edit test), not here: kept as they are.
+    sections: test.sections || [],
+    sectionsInOrder: test.sectionsInOrder === true,
+    sectionFlow: test.sectionFlow || 'free',
     // `questionTimes` sets questions' own times by id: { "3": 90, "5": null }.
     questions: activeQuestions(test).map((question) => ({
       prompt: question.prompt,
@@ -218,18 +233,21 @@ export async function updateTestSettings(req, code, raw = {}) {
       options: question.options,
       correctOptions: question.correctOptions,
       marks: question.marks ?? null,
+      sectionId: question.sectionId ?? null,
       timeSeconds: raw.questionTimes && Object.hasOwn(raw.questionTimes, String(question.id))
         ? raw.questionTimes[String(question.id)]
         : question.timeSeconds ?? null
     }))
   };
-  if (raw.questionMix !== undefined) source.questionMix = raw.questionMix;
+  // With sections, the mix is theirs (buildSections adds it up).
+  if (Array.isArray(source.sections) && source.sections.length) source.questionMix = test.questionMix;
+  else if (raw.questionMix !== undefined) source.questionMix = raw.questionMix;
   else if (raw.questionCount !== undefined) source.questionCount = raw.questionCount;
   else if (test.questionMix) source.questionMix = test.questionMix;
   else source.questionCount = test.questionCount;
 
   // Going back already on in a running test stays on, whatever the paper's timers.
-  const input = buildTest(source, { keepPrevious: test.isStarted && test.strictPrevious === true });
+  const input = buildTest(source, { keepPrevious: test.isStarted && test.strictPrevious === true, checkSectionEnds: !test.isStarted });
   refusePastTimes(input, raw);
   // A running duration test already has its real end time (and any extension):
   // it stays unless the admin changed how the test ends.

@@ -7,6 +7,7 @@
  *
  * Marks and questions count submitted papers only - while the test runs,
  * "so far". A paper with short answers still to mark counts what is marked.
+ * A cancelled result (turned away after handing in) counts in none of them.
  */
 import { registrations } from '../db/index.js';
 import { requireOwnedTest } from '../data/test-repository.js';
@@ -15,6 +16,7 @@ import { activeQuestions, questionType } from '../domain/question-bank.js';
 import { earnedMarks, marksOrNull, paperMarks, questionMarks, roundMarks } from '../domain/marks.js';
 import { LEAVE_REASONS, integritySummary } from '../domain/integrity.js';
 import { timeTakenSeconds } from '../domain/presenters.js';
+import { marksWithheld } from './attempt-service.js';
 import { oneLine } from '../domain/rich-text.js';
 import { imageView } from '../domain/question-image.js';
 import { PublicTestError } from '../lib/errors.js';
@@ -96,7 +98,7 @@ export async function overviewOf(test, { percentList = false } = {}) {
     question, number: index + 1, worth: questionMarks(test, question),
     papers: 0, answered: 0, right: 0, partial: 0, wrong: 0, pending: 0, marks: 0, wrongPicks: new Map()
   }]));
-  const people = { registered: 0, pending: 0, approved: 0, rejected: 0, began: 0, notBegun: 0, writing: 0, paused: 0, locked: 0, away: 0, submitted: 0 };
+  const people = { registered: 0, pending: 0, approved: 0, rejected: 0, began: 0, notBegun: 0, writing: 0, paused: 0, locked: 0, away: 0, submitted: 0, cancelled: 0 };
   const finish = { student: 0, time: 0, admin: 0, teacher: 0, unknown: 0 };
   const conduct = { began: 0, left: 0, leaves: 0, awayMs: 0, longestAwayMs: 0, everLocked: 0, offline: 0, copyPaste: 0, reasons: {} };
   const timeline = { firstBeganAt: null, lastBeganAt: null, firstSubmittedAt: null, lastSubmittedAt: null };
@@ -143,6 +145,7 @@ export async function overviewOf(test, { percentList = false } = {}) {
       continue;
     }
     people.submitted += 1;
+    if (marksWithheld(registration)) { people.cancelled += 1; continue; }
     finish[FINISHES.includes(attempt.submittedBy) ? attempt.submittedBy : 'unknown'] += 1;
     timeline.firstSubmittedAt = earliest(timeline.firstSubmittedAt, attempt.submittedAt);
     timeline.lastSubmittedAt = latest(timeline.lastSubmittedAt, attempt.submittedAt);
@@ -345,7 +348,7 @@ const MATRIX_PROJECTION = {
 export async function matrixOf(test) {
   const bank = test.questions || [];
   const byId = new Map(bank.map((question, index) => [question.id, { question, number: index + 1, worth: questionMarks(test, question) }]));
-  const people = { registered: 0, approved: 0, began: 0, absent: 0, writing: 0, submitted: 0 };
+  const people = { registered: 0, approved: 0, began: 0, absent: 0, writing: 0, submitted: 0, cancelled: 0 };
   const used = new Set();
   const wrongPicks = new Map();
   const papers = [];
@@ -365,6 +368,8 @@ export async function matrixOf(test) {
       continue;
     }
     people.submitted += 1;
+    // A cancelled result stays out of the Analysis tab's every figure.
+    if (marksWithheld(registration)) { people.cancelled += 1; continue; }
     const states = new Map();
     for (const answer of attempt.answers || []) {
       const entry = byId.get(answer.questionId);
@@ -428,7 +433,7 @@ export async function questionStatistics(req, code, questionId) {
   const question = test.questions[index];
   const worth = questionMarks(test, question);
   const responses = [];
-  const cursor = registrations().find({ testCode: test.code, 'attempt.status': 'submitted', $or: [
+  const cursor = registrations().find({ testCode: test.code, 'attempt.status': 'submitted', status: { $ne: 'rejected' }, $or: [
     { 'attempt.answers.questionId': question.id }, { 'attempt.questions.questionId': question.id }
   ] }, { projection: { _id: 0, id: 1, 'attempt.status': 1, 'attempt.questions.questionId': 1,
     'attempt.answers.questionId': 1, 'attempt.answers.isCorrect': 1,

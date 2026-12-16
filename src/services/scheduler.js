@@ -7,6 +7,9 @@ import { finishOwnTimes, finishTest } from './admin-service.js';
 import { compensateForOutage, recordHeartbeat } from './outage.js';
 import { kickResultMails } from './result-mail-service.js';
 import { PROBE_EVERY_MS, probeReach, unreachable } from './reachability.js';
+import { handInWhenClosed } from './assignment-service.js';
+import { freezeGroupsWhenClosed } from './assignment-groups.js';
+import { sweepWhenDue } from './file-sweep.js';
 
 const TICK_MS = 5_000;
 
@@ -93,7 +96,13 @@ export async function runScheduleOnce(atMs = Date.now()) {
 
   // Results emails still waiting - after a restart, say: sent on in the background.
   if (await registrations().countDocuments({ 'resultMail.status': 'queued' }, { limit: 1 })) kickResultMails();
-  return { started: due.length, ended: ending.length, expired, handedIn, classesExpired };
+  // Assignments that stopped taking work: what was uploaded and not handed in is handed in for its students.
+  const assignmentsClosed = await handInWhenClosed(atMs);
+  // Groups closed: those still forming and big enough freeze by themselves.
+  const groupsFrozen = await freezeGroupsWhenClosed(atMs);
+  // Uploads cut off between storing and saving: their files, an hour on.
+  const filesSwept = await sweepWhenDue(atMs);
+  return { started: due.length, ended: ending.length, expired, handedIn, classesExpired, assignmentsClosed, groupsFrozen, filesSwept };
 }
 
 /**

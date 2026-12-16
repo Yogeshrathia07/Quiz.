@@ -6,11 +6,22 @@ A QR-first UPES assessment app. The admin creates a test, shares its student QR 
 
 1. Copy `.env.example` to `.env` and set `SESSION_SECRET`.
 2. Run `npm install`.
-3. Run `npm run dev` and open `http://localhost:3000`.
+3. Run `npm run dev` and open `http://localhost:3000`. It runs under [nodemon](nodemon.json): it restarts by itself when a file in `src/`, `.env`, `package.json` or `package-lock.json` changes, so after `npm install` there is no need to stop it and start it again. `npm start` runs under nodemon too ([nodemon.start.json](nodemon.start.json)), but restarts only after `npm install` or a change to `.env` - not each time code is saved - and builds the client again first.
 4. Add the Brevo values below to `.env` (optional locally: without them, sign-up and reset codes are printed in the server console), then create an account with any faculty UPES email.
 5. Create a test, approve registrations, and press **Start test** when ready — or give it a start time and it starts by itself. Approved students with the page open begin automatically.
 
 For phones on the same Wi-Fi, set `PUBLIC_BASE_URL` in `.env` to your computer's LAN address, e.g. `http://192.168.1.25:3000`, and allow port 3000 through the firewall. In deployment, set it to the public HTTPS URL instead. A QR containing `localhost` only works on the computer running the server.
+
+### Trying it on demo data
+
+`npm run demo` runs the site on made-up data, beside the real site and never in it: open `http://localhost:5199`. The data lives in a database of its own, `quiz_demo` (on the same MongoDB), with Redis and email turned off, so nobody is sent mail. Every account's password is `Demo#2026`; the accounts are printed when it starts.
+
+- Two teachers (Priya Nair has everything; Rahul Gupta has one assignment Priya must not see) and twelve students, one of them blocked.
+- Two classrooms, one with a student waiting to join.
+- Assignments in every state: a detailed lab (steps, lists and a link in its brief, a network diagram and a lab sheet attached, nothing handed in yet - `npm run demo:data -- --add-office-lab` adds just this one to the demo as it is); a report with hand-ins handed in, returned, marked, uploaded but not handed in, missing and the same file twice; one past its due date taking late work; one closed, with work handed in automatically at the close; groups: one approved and working, one frozen and waiting for approval (its members hidden from others), one forming with a request to join waiting for its admin; class work with a hand-in at the venue, one allowed from anywhere and one refused from far away; one joined by link with students waiting; a scheduled one and an archived one.
+- A quiz with file-upload questions (one camera only), started and with no end time: one student has finished it with files, two are let in and have not started.
+
+The first run makes the data and later runs keep what you did with it; `npm run demo -- --fresh` (or `npm run demo:data`) makes it again from nothing. Ctrl+C stops it.
 
 ## Who can use it
 
@@ -140,7 +151,7 @@ Restarting a student's attempt gives them a **blank paper**, not extra time: the
 
 **Create a test** is laid out for someone using it the first time (`client/src/screens/creator/CreatorScreen.jsx`). Along the top, always in view however far down the page you are, a bar holds the four parts as one row of pill tabs - **Questions**, **Schedule**, **Question settings**, **Rules**, the open one filled blue - and on the right **Import questions** (from a file, pasted JSON, or the template) and **Create quiz** (**Save changes** when editing). A tap on a part opens it under the **Title** and **Description**; a second tap closes it. While no part is open, **Your test so far** says in one line what each part holds, and a tap on a line opens that part:
 
-1. **Questions** — the bank as a list, one row a question (its words, type, number of options and marks); a row opens its editor underneath. **Add question** is under the list. A choice question has **2 to 10 options**: **Add option** adds one (up to 10) and ✕ removes one (never below 2), and the tick beside an option marks it right.
+1. **Questions** — the bank as a list, one row a question (its words, type, number of options and marks); a row opens its editor underneath. **Add question** and **Add section** are under the list. The first **Add section** splits the questions into sections (all of them in Section A, and an empty Section B); then each section is a heading over its questions with its own **Add question**, and a question's editor has a **Section** box to move it. How students move through the sections is in **Question settings**, under **Moving through the paper**, shown only once the quiz has sections: **Between sections** - **Move freely** or **One section at a time** - and, one at a time, **Inside each section** - **Go back allowed** or **Forward only** (one question at a time, and a question is final once the student moves on) - with a line under them saying what students meet. A tap on a section's heading opens its settings: name, how many of its questions each student gets, **Students answer N of M** ("answer any N") and, one at a time, **Inside this section** (**Same as the quiz**, **Go back allowed** or **Forward only**) and its time (**Minutes**, or **Clock times** with an open and an end). Beside each heading, the gear opens the same settings, and the ⋮ menu moves the heading up or down one question (a question joins or leaves the section), moves the whole section above or below another, or removes it, its questions joining the one before (the last one removed leaves one paper). A section may be left empty while the quiz is written: Create quiz (or Save changes) then asks to delete the empty sections and carry on, or to go back. Clock times that clash - an end before its start, opening before the section before it ends, ending after the test, or already over - are said under the times as they are chosen, and a section heading with one says Time clash. Sections are fixed once the test starts (see [`docs/design/test-sections.md`](docs/design/test-sections.md)). A choice question has **2 to 10 options**: **Add option** adds one (up to 10) and ✕ removes one (never below 2), and the tick beside an option marks it right.
 2. **Schedule** — when the test starts (when you press Start, or by itself at a set time) and when it ends (when you press Close, at a set time, or after a duration from the test's start or each student's own Begin), summed up in one line. On a test that has started it shows what is running; the end time then changes with **Extend time**.
 3. **Question settings** — questions each student gets (how many of each type, shuffling, and how questions are picked when the bank is bigger than one paper), marks for each type and when students see them, and moving through the paper (one page or one at a time; Previous, Next and a timer on each question). Only the headings, labels and controls show - with how many questions each student gets beside its label (*4 of 8*); what each setting does, and why one cannot change, is behind its (i). Switching a time between **sec** and **min** keeps the number as typed (30 sec becomes 30 min, never 1 min). Every number in the form (here, in Schedule and in Rules) is the same stepper: a pill with a thin outline, a round **−** and **+** inside it, and the number with its unit together in the middle (*4 of 8*); the outline turns blue while the number is typed in.
 4. **Rules** — who can take it (devices, private (Incognito) window only, guests, the venue) and **Leaving the test**: what happens when a student switches away or leaves fullscreen, always shown.
@@ -242,6 +253,15 @@ Choose one mark-release policy: immediately after submission, after the test is 
 
 A paper with a short answer still unmarked normally shows *Being marked* until every one is marked. Once the test is closed, **Release marks** on the test's page handles both: with nothing left to mark it releases at once; with papers still waiting it first lists them - each student and how many answers they have to mark - and offers **Mark them first** (the Results tab, on those papers) or **Release anyway**. Released anyway, each student sees the score of what is marked so far, with *N not marked yet* beside it (on the result page and in **My results**), and each mark you give then shows straight away. Those papers then stop counting as *to mark* - on the home page, the quiz card (its button goes back to **Results**), the *Papers to mark* filter and the Results tab's flag; the test's tile reads *Unmarked, released*, and its Results tab can still filter to them. **More → Hold marks until marking is done** goes back, and they count again; Restart, Reset and Resume turn it off too.
 
+### Cancelling a result
+
+For a student who has handed in - caught cheating, or anything else that voids the paper - the student's **⋮ → Cancel result** (in place of *Reject registration*) asks once, with an optional reason that only you see. A cancelled result is the registration rejected after hand-in (`marksWithheld` in `src/services/attempt-service.js`):
+
+- **The student** sees *Result cancelled* in **My results** ("Your teacher cancelled your result for this test"), cannot open or download their answers, and is never emailed their marks - however the marks are released, and checked again as a queued email is sent. Your reason never reaches them: not in their results, nor the live update to their page.
+- **You** see their marks in a red pill in the Results tab (*N cancelled* in its summary; the reason on hover), a red *Result cancelled* sign in the Students list, *Result cancelled · reason* under Details and a *Cancel* line in their Log.
+- **The class figures** leave the paper out: the Test tab overview, the Analysis tab (*N cancelled (not counted)*), each question's statistics, the class a student compares with, ranks in results emails, the quiz card's average, and the Excel's averages and ranks. The Excel keeps the row, its status *result cancelled: reason*, with no rank; the Marks sheet keeps the paper so it can still be marked.
+- **Restore result** in the same menu approves them again: everything shows and counts again, and the reason is cleared.
+
 ### Email results
 
 Once a test is closed and its marks are released, **Email results** becomes the main button on the test's page (and a step under **Tasks**). It opens the class who handed in, to send each student their own results by email (`src/services/result-mail-service.js`, the email itself in `src/domain/result-mail.js`):
@@ -336,6 +356,31 @@ On a test's dashboard: <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> switch tabs, <kbd>
 
 Quizzes and attendance outside any classroom work as they always did.
 
+## Assignments
+
+**Assignments** in the top bar: work students hand in as files ([`screens/assignment`](client/src/screens/assignment), [`services/assignment-service.js`](src/services/assignment-service.js), the rules in [`domain/assignment.js`](src/domain/assignment.js)). The design and its numbers are in [`docs/design/student-file-uploads.md`](docs/design/student-file-uploads.md).
+
+- **Where.** Like a quiz, an assignment stands on its own - its own link and QR (the link carries its code, `ASG-` and six characters; students never type a code in) - and may be given to one classroom (**New assignment** on the class's **Assignments** tab, or **Add existing**). In a class, everyone in it may hand in, and *Not handed in* is everyone in it who has not. Outside one, students open the link with a college account and wait for you (or are let in at once with **Let students in without approval**), or you add them from a pasted list of emails or SAP IDs (**Students** tab).
+- **Times.** It opens now or at a set time and is due at a date and time. **Late work**: *Not accepted*, *Until a time*, or *Always* (it never closes); anything after the due time is marked late. When hand-ins stop, whatever a student uploaded and did not hand in is handed in for them, marked *handed in at the close*. An upload that began before the close may finish after it (5 minutes' grace).
+- **What students hand in.** You tick the kinds taken - PDF, Word, PowerPoint, Excel, Pictures (with iPhone HEIC), Text & code, ZIP - and the **space** each hand-in has (up to 100 MB): students add as many files as fit in it, and one file may use it all. The server enforces it: what is left caps a file as it arrives, and the database takes a file only if it still fits, so two group members sending at once cannot overfill it (assignments made before this keep the room their old number-and-size rule gave). The server checks every file's real bytes ([`domain/file-types.js`](src/domain/file-types.js)): a renamed ZIP is not a Word file, a program named `.pdf` is refused, and web pages, SVGs and programs are on no list. Big phone photos are made smaller in the browser before sending.
+- **Class work** (hand in from the classroom only): the location at **Hand in** must be within the radius of the venue; a reading too vague to rule the room out is taken and marked *Uncertain*; one clearly away is refused and kept, with every try, for you. Optionally only students marked present in the class's attendance (a session from six hours before it opened) may hand in. **⋮ → Let hand in from anywhere** excepts one student.
+- **Groups.** For that assignment only. On the assignment's page a student sees only the assignment; their group is behind the **Group** button at the top right, which offers **Create a group** and **Join a group**. The student who creates a group is its **group admin**: they give it a name and a short description, and choose whether students looking for a group see who is in it (otherwise only its name, description and places taken). Others **ask to join** - one request at a time - and the admin accepts or declines; the admin can also add a classmate directly, remove members, stop taking requests and start again, and edit or delete the group. Once it is complete (at least the smallest size) the admin **freezes** it: nobody joins, leaves, is added or removed. Who makes groups: *Students, with approval* - a frozen group waits for you to approve it (or turn it down with a note, which unfreezes it); *Students, without approval* - a frozen group is final at once; *Teacher only*. Groups still forming freeze by themselves when groups close. Only a final group uploads work. In every mode you can make groups from the students not in one, place everyone left into random groups of a size, rename, move people, change the group admin, unfreeze a group for its students to change it, and delete. Each member uploads their part and presses **Done**; the **group admin hands in** for everyone - even with someone not done, which you see. The database itself keeps anyone from being in two groups, or asking two at once.
+- **Marking.** **Hand-ins** lists everyone with where their work stands (search, status filters, pages), flags *Same file as …* when two hand-ins share a file, and **Download all** gives one ZIP, a folder per student or group. Opening one shows its files (PDFs and pictures open in the browser), who pressed Done, and where it was handed in from; give marks out of the assignment's and feedback - for a group one mark for everyone, and one member's own mark or note where it should differ - then **Return**: only then does the student see them.
+- **Your files** (Brief tab): a question sheet or template for students to download.
+
+`npm run test:assignments` checks all of it end to end on a database of its own, which it drops.
+
+## File-upload questions
+
+A test question answered with files: a photo of working done on paper, a PDF. In the creator pick **File upload** as the answer type and choose the kinds of file, how many and how big - or **Camera only**, where the photo is taken inside the test page and the student never leaves the paper. It is marked by hand like a short answer and counts as one in the question mix, so marks, the Marks sheet and its upload, analysis and results all take it as one ([`domain/answer-files.js`](src/domain/answer-files.js)).
+
+- On the paper: **Take photo** (the camera inside the page; it needs the site on HTTPS) and, unless camera only, **Choose file**. The device's own picker hides the page: that is allowed for up to a minute and not counted as leaving; back in time, a dropped fullscreen is asked for again without counting ([`useAwayMonitor.js`](client/src/lib/useAwayMonitor.js) `openFilePicker`).
+- A file is kept on the device the moment it is picked ([`lib/answer-uploads.js`](client/src/lib/answer-uploads.js)) and sent - again, under the same upload id, after a dropped connection or a reload; the server takes it once. Submit waits for files still on their way, as it waits for unsent answers.
+- A file still on its way when the time ran out is taken, marked late, when the server saw its upload begin in time or the paper was offline across that moment ([`attempt-service.js`](src/services/attempt-service.js) `addAnswerFile`); one begun after is refused.
+- The review window shows the files to mark, pictures in place. Restarting a paper, resetting a test or deleting it removes its files.
+
+`npm run test:answer-files` checks it end to end on a database of its own.
+
 ## The Excel export
 
 **Download Excel** on the dashboard (**Excel → Export Excel** on the Results tab) gives one workbook. Scores are marks: each question earns what it is worth (see *Marks* below), and every total is out of the paper's full marks. Its sheets:
@@ -356,7 +401,7 @@ In **Create a test**, press **Import questions** beside the title and choose **F
 
 **Formatting a question.** The question box in the editor has buttons for **bold**, bullet points and numbered lists (Ctrl+B for bold; Enter starts a new line, and inside a list the next item), and shows a preview of the student's view. It is written as plain text — `**bold**`, `- ` bullets, `1. ` numbers — so a JSON file can use it too. Students see it formatted; spreadsheets get it as plain text with • bullets.
 
-Every key is optional except `questions`; anything left out keeps the form's default.
+Every key is optional except `questions` (or `sections`); anything left out keeps the form's default.
 
 | Key | Meaning |
 |---|---|
@@ -379,6 +424,9 @@ Every key is optional except `questions`; anything left out keeps the form's def
 | `violationAction` | `"lock"` (default: no warnings; past the limit the attempt waits for the admin's Revive), `"record"` (recorded only, no warning or lock), `"warn"` (a warning each time, never locked) or `"warn_lock"` (a numbered warning each time, then the lock after the last one) |
 | `resultReleaseMode` | `"instant"`, `"after_quiz"` or `"admin"` |
 | `questions[]` | `prompt`, `type` (`mcq` / `msq` / `short`), `options`, `correctOptions`, and optionally `marks` (what this question is worth, if not its type's; a `marks` equal to its type's default follows that default). A choice question has 2 to 10 `options`. A question's own `timeSeconds` is no longer used: times are the test's (`typeSeconds`). A `prompt` may be formatted: `**bold**`, a new line as `\n`, lines starting `- ` for bullet points and `1. ` for a numbered list (the template shows each) |
+| `sections[]` | Instead of `questions`: the quiz in sections, in order, each with its own `questions` list (as above) and optionally `name`, `questionMix` (how many of its questions each student gets; all of them if left out), `answerAny` (students answer at most this many of those), its time: `minutes`, or `startsAt` and `endsAt` for clock times, and `flow` (see `sectionFlow`). A file has `sections` or `questions`, not both. The template uses sections |
+| `sectionsInOrder` | `true`: one section at a time, asked before moving on, no going back, and each section's time applies. Left out: students move freely between sections, and section times are not used |
+| `sectionFlow` | With `sectionsInOrder`: `"forward"` - inside each section, one question at a time, and a question is final once the student moves on. Left out (or `"free"`): students go back and forth inside a section. A section's own `"flow"` (`"forward"` or `"free"`) differs from it for that section |
 
 ## Project layout
 
@@ -437,6 +485,8 @@ The browser UI is a React application in [`client/src`](client/src), built by Vi
 - `npm run check:concurrency` runs [`scripts/concurrency-check.js`](scripts/concurrency-check.js): the moments when many writes land together — 30 guests racing for one SAP ID (one seat), one student registering from 20 devices (one registration), 20 simultaneous Begins (one paper), the admin editing a question for everyone while students answer (no answer lost), and 150 students submitting while the admin closes the test (every paper submitted once, exact and marked right).
 - `npm run check:migration` runs [`scripts/migration-check.js`](scripts/migration-check.js) on a copy of a backup (never the real database): it performs the move to per-student documents and compares everything the app loads with the backup, field by field — a clean move, a second start, and a move interrupted half-way.
 
+- `npm run test:assignments` runs [`scripts/assignment-check.js`](scripts/assignment-check.js) and `npm run test:answer-files` runs [`scripts/answer-file-check.js`](scripts/answer-file-check.js): assignments (uploads, refusals, retries, two requests at once, groups, class work, marking, the close, the ZIP) and file-upload questions end to end. Each makes a database of its own beside the one in `MONGODB_URI` and drops it at the end.
+
 Run the database checks against a scratch database, e.g. `MONGODB_URI=mongodb://127.0.0.1:27017/campus_quiz_verify npm run test:regression`, so a live database is never touched.
 
 ## Email sign-in (Brevo) configuration
@@ -477,6 +527,7 @@ Redis is optional for one local Node process and required for a cluster. It stor
 - **`tests`** — one document per quiz: its settings and question bank.
 - **`registrations`** — one document per student per quiz: the registration, the paper (assigned questions, answers, integrity events) and its activity log, keyed by `{ testCode, id }`. The database itself guarantees one registration per email per quiz.
 - **`classrooms`**, **`classMembers`** (one document per person per class, unique per class and email) and **`classMaterials`** (one per note, file or link); the files themselves are in GridFS (`classFiles.files` / `classFiles.chunks`). A quiz or attendance session given to a class carries its `classCode`.
+- **`assignments`**, **`assignmentPeople`** (who may hand in to one outside a classroom), **`submissions`** (one per student, or per group, unique per assignment), **`assignmentGroups`**, **`groupMembers`** (one per student per assignment, unique - one group each) and **`groupRequests`** (requests to join a group, one per student per assignment, unique). Files handed in, added to file-upload questions and the teacher's own are in GridFS (`submissionFiles`, `answerFiles`, `assignmentFiles`); a file stored but never attached (an upload cut off half way) is removed an hour on ([`file-sweep.js`](src/services/file-sweep.js)).
 
 Every write is a single atomic update of one document, with no need for multi-document transactions, so a standalone `mongod` works (no replica set).
 
@@ -550,8 +601,12 @@ Run `npm run check:redis` with `REDIS_URL` pointed at a disposable Redis databas
 
 ### Backups and the move to per-student documents
 
-- `npm run db:backup` writes the whole database to `backups/<database>-manual-<time>/` (every collection with exact types and its indexes; each file is read back and compared). `npm run db:restore -- backups/<folder>` puts one back — stop the server first. **Backups hold account data: keep the folder private** (it is git-ignored).
+- `npm run db:backup` writes the whole database to `backups/<database>-manual-<time>/` (every collection with exact types and its indexes; each file is read back and compared). The bytes of uploaded files (`submissionFiles.chunks`, `answerFiles.chunks`, `assignmentFiles.chunks` - gigabytes in a term) are left out, their lists kept; back them up with `mongodump --collection <name>`, or add `-- --with-files`. `npm run db:restore -- backups/<folder>` puts one back — stop the server first. **Backups hold account data: keep the folder private** (it is git-ignored).
 - Quizzes saved before per-student documents are moved automatically the first time the new server starts, before it serves anything: the whole database is backed up to `backups/<database>-before-student-documents-<time>/`, each quiz's original list is also kept in `registrationsMigrationBackup`, every copied student is compared field by field with the original, and the list leaves the quiz document only if all of them match. If anything does not match, the server does not start and nothing is removed. To go back to a version from before the move, restore that backup.
+
+### Health check
+
+`GET /healthz` answers whether this process is up and its database answers (`200`, or `503`), with the uploads in flight, received, refused for their kind and turned away while busy - nothing about anyone. Each upload also writes one JSON line to the log: its kind, size, time and outcome, never who.
 
 ## Production notes
 

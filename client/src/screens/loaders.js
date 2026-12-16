@@ -32,7 +32,11 @@ export const screens = {
   attendanceSession: noted(() => import('./attendance/AttendanceSessionScreen.jsx')),
   classrooms: noted(() => import('./classroom/ClassroomsScreen.jsx')),
   classroom: noted(() => import('./classroom/ClassroomScreen.jsx')),
-  classroomJoin: noted(() => import('./classroom/JoinClassroomScreen.jsx'))
+  classroomJoin: noted(() => import('./classroom/JoinClassroomScreen.jsx')),
+  assignments: noted(() => import('./assignment/AssignmentsScreen.jsx')),
+  teacherAssignment: noted(() => import('./assignment/TeacherAssignmentScreen.jsx')),
+  myAssignments: noted(() => import('./assignment/MyAssignmentsScreen.jsx')),
+  studentAssignment: noted(() => import('./assignment/StudentAssignmentScreen.jsx'))
 };
 
 const RELOADED = 'portal-reloaded-for-update';

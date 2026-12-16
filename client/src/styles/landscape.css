@@ -116,7 +116,7 @@
   .qr-preview-overlay,[data-area] .qr-preview-overlay,.qr-preview-overlay:has(.student-analysis-sheet){--landscape-sheet-top:max(var(--space-2),env(safe-area-inset-top));--landscape-sheet-bottom:max(var(--space-2),env(safe-area-inset-bottom));padding:var(--landscape-sheet-top) max(var(--space-2),env(safe-area-inset-right)) var(--landscape-sheet-bottom) max(var(--space-2),env(safe-area-inset-left));min-height:0}
   .student-analysis-sheet{padding:var(--space-4)}
   .qr-preview-overlay>.student-analysis-sheet{min-height:0;max-height:calc(100dvh - var(--landscape-sheet-top) - var(--landscape-sheet-bottom))}
-  .qr-preview-overlay .student-analysis-sheet.review-sheet{--review-gutter:var(--space-3);--sheet-trim:max(var(--space-2),env(safe-area-inset-top),env(safe-area-inset-bottom));--sheet-top:var(--space-2);--switch-width:92px;--close-size:40px}
+  .qr-preview-overlay .student-analysis-sheet.review-sheet{--review-gutter:var(--space-3);--sheet-trim:max(var(--space-2),env(safe-area-inset-top),env(safe-area-inset-bottom));--sheet-top:var(--space-2);--switch-width:100px;--close-size:40px}
   .review-bar{padding:var(--space-2) var(--review-gutter)}
   .review-bar .review-column{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--space-2) var(--space-3)}
   .review-head{grid-column:1/-1;flex-wrap:nowrap;gap:var(--space-2);padding-right:calc(var(--close-size) + var(--switch-width) + 22px)}
@@ -134,8 +134,6 @@
   .review-foot{padding:var(--space-2) var(--review-gutter) max(var(--space-2),env(safe-area-inset-bottom))}
   .review-foot .button{min-height:44px}
   .review-sheet>.sheet-switch{padding-inline:var(--space-2)}
-  .review-sheet .sheet-switch-long{display:none}
-  .review-sheet .sheet-switch-short{display:inline}
   .student-analysis-sheet.result-mail-sheet{height:calc(100dvh - var(--landscape-sheet-top) - var(--landscape-sheet-bottom))}
   .result-mail-header{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-height:0;padding:var(--space-2) calc(var(--space-8) * 2) var(--space-2) var(--space-3)}
   .result-mail-title{margin-right:auto;padding:0}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Archive, ArchiveRestore, ArrowDownAZ, ArrowRight, BarChart3, CalendarClock, CalendarDays, CircleCheck, ClipboardList, Copy,
-  Eye, EyeOff, FileCheck2, Hourglass, Lock, MonitorPlay, MoreVertical, PenLine, Plus, Radio, Search, Settings2, Trash2, UserCheck, UserX, Users
+  Eye, EyeOff, FileCheck2, FileSpreadsheet, Hourglass, Lock, MonitorPlay, MoreVertical, PenLine, Plus, Radio, Search, Settings2, Trash2, UserCheck, UserX, Users
 } from 'lucide-react';
 import { api, downloadSpreadsheet, post } from '../../lib/api.js';
 import { loadCached, prefetch, useCached } from '../../lib/cache.js';
@@ -59,7 +59,7 @@ const known = (value) => typeof value === 'number' && Number.isFinite(value);
 
 const STEP_ICONS = { mark: PenLine, monitor: MonitorPlay, results: BarChart3, open: ArrowRight };
 
-function QuizCard({ test, onOpen, onStep, onDuplicate, onArchive, onDelete }) {
+function QuizCard({ test, onOpen, onStep, onDuplicate, onDownload, onArchive, onDelete }) {
   const status = statusOf(test);
   const registered = known(test.registrationCount) ? test.registrationCount : 0;
   const submitted = known(test.submittedCount) ? Math.min(test.submittedCount, registered) : 0;
@@ -106,6 +106,8 @@ function QuizCard({ test, onOpen, onStep, onDuplicate, onArchive, onDelete }) {
           items={[
             { label: 'Manage', icon: Settings2, onSelect: onOpen },
             { label: 'Duplicate', icon: Copy, onSelect: onDuplicate },
+            // Every answer and mark in one Excel file - archived quizzes too. Only once anyone has joined: before that there is nothing in it.
+            registered > 0 && { label: 'Download results', icon: FileSpreadsheet, onSelect: onDownload },
             { label: test.archivedAt ? 'Restore from archive' : 'Archive', icon: test.archivedAt ? ArchiveRestore : Archive, onSelect: onArchive },
             { label: 'Delete…', icon: Trash2, danger: true, onSelect: onDelete }
           ]}
@@ -116,7 +118,7 @@ function QuizCard({ test, onOpen, onStep, onDuplicate, onArchive, onDelete }) {
 }
 
 /** Results are grouped by quiz; student-level scores stay inside that quiz. */
-function ResultCard({ test, onOpen, onMark, onResults, onManage }) {
+function ResultCard({ test, onOpen, onMark, onResults, onManage, onDownload }) {
   const status = statusOf(test);
   const marking = papersToMark(test);
   return (
@@ -138,6 +140,7 @@ function ResultCard({ test, onOpen, onMark, onResults, onManage }) {
         <ActionMenu label={<MoreVertical size={18} aria-label={`More results for ${test.title}`}/>} trigger="icon" items={[
           { label: 'Analysis', icon: BarChart3, onSelect: onOpen },
           { label: 'Results', icon: FileCheck2, onSelect: onResults },
+          { label: 'Download results', icon: FileSpreadsheet, onSelect: onDownload },
           { label: 'Manage quiz', icon: Settings2, onSelect: onManage }
         ]}/>
       </div>
@@ -251,6 +254,8 @@ export function TestListScreen({ area = 'quizzes', navigation, go, showToast }) 
     try { await run(); showToast(success, 'success'); await load(); } catch (error) { showToast(error.message, 'error'); }
   };
   const path = (test, rest = '') => `/api/admin/tests/${encodeURIComponent(test.code)}${rest}`;
+  // The quiz's Excel file (every answer and mark), as Export Excel on its dashboard gives it.
+  const download = (test) => downloadSpreadsheet(test.code).then(() => showToast('Excel download started.', 'success'), (error) => showToast(error.message, 'error'));
   const remove = async (exportFirst) => {
     const test = deleting;
     try {
@@ -358,13 +363,15 @@ export function TestListScreen({ area = 'quizzes', navigation, go, showToast }) 
               onOpen={() => go(`/?admin=${encodeURIComponent(test.code)}&tab=analysis`)}
               onMark={() => go(`/?admin=${encodeURIComponent(test.code)}&tab=responses&results=marking:awaiting`)}
               onResults={() => go(`/?admin=${encodeURIComponent(test.code)}&tab=responses`)}
-              onManage={() => go(`/?admin=${encodeURIComponent(test.code)}`)}/>
+              onManage={() => go(`/?admin=${encodeURIComponent(test.code)}`)}
+              onDownload={() => download(test)}/>
             : <QuizCard
               key={test.code}
               test={test}
               onOpen={() => go(`/?admin=${encodeURIComponent(test.code)}`)}
               onStep={go}
               onDuplicate={() => act(() => post(path(test, '/duplicate')), `A copy of “${test.title}” was created.`)}
+              onDownload={() => download(test)}
               onArchive={() => act(() => post(path(test, '/archive'), { archived: !test.archivedAt }), test.archivedAt ? 'Restored from the archive.' : 'Archived. Find it under Filter → Archived.')}
               onDelete={() => setDeleting(test)}
             />

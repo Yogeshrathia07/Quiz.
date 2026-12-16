@@ -2116,6 +2116,56 @@ try {
   await expectPublicError(() => queueResultMails(adminReq, notOver.test.code, { registrationIds: ['1'] }), 409);
   assert.match((await resultMailList(adminReq, notOver.test.code)).problem, /Close the test first/);
 
+  // A result the teacher cancels (Cancel result: rejected after handing in), with a reason: the student sees no
+  // marks - not in My results, nor their answers - and is never emailed them, however the marks are released; every
+  // class figure leaves the paper out, the Excel keeps its row; the reason is the teacher's alone. Restore result
+  // (approving again) puts everything back.
+  const wrongStudent = { portalUser: overviewSeats[1].studentRequest.portalUser };
+  const wrongRow = async () => (await myResults(wrongStudent)).results.find((entry) => entry.code === overviewCode);
+  assert.equal((await wrongRow()).released, true, 'approved: their marks are out');
+  assert.equal((await adminTests(adminReq)).find((entry) => entry.code === overviewCode).averageScore, 50, 'the quiz card averages both papers');
+  const cancelled = await decideRegistration(adminReq, overviewCode, mailRow('wrong').id, 'reject', { compact: true, reason: '  Used a\nphone   ' });
+  assert.deepEqual([cancelled.registration.status, cancelled.registration.rejectReason], ['rejected', 'Used a phone'], 'the reason kept, as one tidy line');
+  const withheld = await wrongRow();
+  assert.deepEqual([withheld.released, withheld.score, withheld.totalMarks, withheld.canDownload, withheld.waitingFor], [false, null, null, false, 'rejected'], 'cancelled: no marks');
+  assert.match(withheld.message, /cancelled your result/);
+  assert.equal(JSON.stringify(await myResults(wrongStudent)).includes('phone'), false, "never the teacher's reason");
+  await expectPublicError(() => myResponseView(wrongStudent, overviewCode), 403);
+  const cancelledOverview = await testOverview(adminReq, overviewCode);
+  assert.deepEqual([cancelledOverview.people.submitted, cancelledOverview.people.cancelled, cancelledOverview.marks.papers, cancelledOverview.marks.averagePercent, cancelledOverview.marks.lowestPercent],
+    [2, 1, 1, 100, 100], 'the overview: handed in still, but out of every figure');
+  const cancelledMatrix = await testMatrix(adminReq, overviewCode);
+  assert.deepEqual([cancelledMatrix.people.cancelled, cancelledMatrix.students.map((student) => student.name)], [1, ['Overview right']], 'and out of the Analysis tab');
+  assert.equal((await adminTests(adminReq)).find((entry) => entry.code === overviewCode).averageScore, 100, 'and out of the quiz card average');
+  const cancelledDoc = await testDocByCode(overviewCode);
+  const cancelledLog = activityLog(cancelledDoc, cancelledDoc.registrations.find((entry) => entry.id === mailRow('wrong').id));
+  assert.ok(cancelledLog.some((entry) => entry.kind === 'cancel' && entry.label === 'Result cancelled' && entry.detail === 'Used a phone'), 'the log says so, with the reason');
+  const cancelledBook = new ExcelJS.Workbook();
+  await cancelledBook.xlsx.load(await buildTestSpreadsheet(await adminExportData(adminReq, overviewCode)));
+  const resultCells = [];
+  cancelledBook.getWorksheet('Results').eachRow((row) => { if (row.getCell(1).value === 'Overview wrong') resultCells.push(row.getCell(4).value, row.getCell(row.cellCount).value); });
+  assert.deepEqual(resultCells, ['result cancelled: Used a phone', ''], 'the Excel keeps the row, marked, with no rank');
+  const cancelledCount = [];
+  cancelledBook.getWorksheet('Overview').eachRow((row) => { if (String(row.getCell(1).value).startsWith('Results cancelled')) cancelledCount.push(row.getCell(2).value); });
+  assert.deepEqual(cancelledCount, [1], 'and counts it apart from the figures');
+  const rejectedMail = (await resultMailList(adminReq, overviewCode)).students.find((row) => row.name === 'Overview wrong');
+  assert.deepEqual([rejectedMail.canEmail, rejectedMail.reason], [false, 'Result cancelled'], 'the Email results dialog says why not');
+  assert.deepEqual([(await queueResultMails(adminReq, overviewCode, { registrationIds: [mailRow('wrong').id] })).queued], [0], 'never queued');
+  assert.equal((await userDetail(overviewSeats[1].studentRequest.portalUser.email)).results.find((entry) => entry.code === overviewCode).visibleToStudent, false);
+  // Queued while approved and cancelled before it went (written to the queue here, since
+  // queuing starts sending at once): checked again as it is sent, so it never goes.
+  await registrations().updateOne({ testCode: overviewCode, id: mailRow('wrong').id },
+    { $set: { resultMail: { status: 'queued', queuedAt: new Date(), by: adminReq.portalUser.email, teacher: '', options: {} } } });
+  await quietly(() => kickResultMails());
+  const lateMail = (await resultMailList(adminReq, overviewCode)).students.find((row) => row.name === 'Overview wrong').mail;
+  assert.deepEqual([lateMail.status, lateMail.error], ['failed', 'Not sent: result cancelled.'], 'checked again as it is sent');
+  const restored = await decideRegistration(adminReq, overviewCode, mailRow('wrong').id, 'approve', { compact: true });
+  assert.deepEqual([restored.registration.status, restored.registration.rejectReason], ['approved', null], 'restored: the reason cleared');
+  assert.equal((await wrongRow()).released, true, 'restored: the marks show again');
+  assert.equal((await myResponseView(wrongStudent, overviewCode)).test.code, overviewCode, 'and their answers');
+  assert.equal((await testOverview(adminReq, overviewCode)).marks.papers, 2, 'and the paper counts again');
+  assert.equal((await resultMailList(adminReq, overviewCode)).students.find((row) => row.name === 'Overview wrong').canEmail, true, 'and they can be emailed');
+
   // The Create page's draft: kept for its own teacher only, refused when too big, gone once the test exists.
   const otherAdmin = { portalUser: { email: `regression-other-${identifier}@ddn.upes.ac.in`, displayName: 'Other Admin', role: 'admin' } };
   assert.deepEqual(await getDraft(adminReq), { draft: null, savedAt: null }, 'no draft to begin with');
@@ -2139,7 +2189,7 @@ try {
     'and automatic submission by the scheduler, scheduled starts, durations from the real start,',
     'strict per-question timing (forward only, server-side timeouts, auto-submit on the last question),',
     'server outages given back once, editing the question paper for everyone or new papers only, restart quiz (running or finished), resuming a test closed by mistake (papers back where they were, time given back), pausing one student (time stopped and given back, the automatic end waiting for it), resuming paused students in bulk by search and filter, handing in one paper, reopening one handed-in paper (with minutes for that student alone), phones-only and laptops-only tests (Begin refused, the paper covered, exceptions, what the teacher sees), rejecting mid-test, unanswered requests expiring after the wait, a phone keyboard opening its own app noted rather than counted as leaving, the least-overlap question draw, papers made while students wait for Start (Begin handing out that very paper, made again when the paper changes), strict timing without Next (server-enforced), the question clock stopping while away or locked, the private-window record,',
-    'close, manual marking (and marks shown before it is finished), analysis, Excel export, restart/reset, all result-release modes, marks per question (part marks, re-marking when worth changes) marking in the Excel Marks sheet (an older file not undoing newer marks), any mark changed by hand (a right choice answer\'s too, standing through re-marking), and frozen results, each student\'s own time from their own Begin (extensions, the scheduler handing each paper in, close and resume), and the quiz list (scores, duplicate, archive - an archived test leaving students\' results and the home counts), and a teacher\'s own test in their results as a paper they sat, the overview on the Test tab (who took part, the marks and their spread, question by question, leaving the page - every figure exact), the Analysis tab (each answer right, part, wrong, blank or still to mark; ranked) and students comparing their own paper with the class (only once marks are out, never another name), the Create page\'s draft (its own teacher only, size-capped, thrown away), results by email (each their own, within the day\'s allowance, never twice at once); text all at once and extensions seen no longer recorded.'
+    'close, manual marking (and marks shown before it is finished), analysis, Excel export, restart/reset, all result-release modes, marks per question (part marks, re-marking when worth changes) marking in the Excel Marks sheet (an older file not undoing newer marks), any mark changed by hand (a right choice answer\'s too, standing through re-marking), and frozen results, each student\'s own time from their own Begin (extensions, the scheduler handing each paper in, close and resume), and the quiz list (scores, duplicate, archive - an archived test leaving students\' results and the home counts), and a teacher\'s own test in their results as a paper they sat, the overview on the Test tab (who took part, the marks and their spread, question by question, leaving the page - every figure exact), the Analysis tab (each answer right, part, wrong, blank or still to mark; ranked) and students comparing their own paper with the class (only once marks are out, never another name), the Create page\'s draft (its own teacher only, size-capped, thrown away), results by email (each their own, within the day\'s allowance, never twice at once), a cancelled result (hidden from the student with the teacher\'s reason kept from them, out of every class figure, kept in the Excel, restored); text all at once and extensions seen no longer recorded.'
   ].join(' '));
 } finally {
   if (createdCodes.length) {

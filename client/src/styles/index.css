@@ -28,6 +28,10 @@
 @import "./feedback.css";
 /* classroom.css styles classrooms: the list, a class from inside, its dialogs and the join page. */
 @import "./classroom.css";
+/* assignments.css styles assignments: the lists, a teacher's and a student's page, uploads, groups and marking. */
+@import "./assignments.css";
+/* sections.css styles quiz sections: the builder's Sections part and the section bar and waiting page on the paper. */
+@import "./sections.css";
 /* offline.css styles the Server offline page. */
 @import "./offline.css";
 /* switcher.css is the dashboard's two-way switch and the button beside it: fixed size, one sliding pill. */

@@ -35,13 +35,18 @@ const columnCount = (width) => (width <= 560 ? 1 : width >= 1180 ? 4 : width >= 
  * `autoHideScrollbar`: opt in to the slim, activity-only blue scrollbar.
  * `icon`: the button's icon (a filter funnel unless given). With `sorts` and
  * no `groups` it is just a sort menu: the button names the order, and the
- * panel has no count and no Select all.
+ * panel has no count and no Select all. `iconOnly`: the button is its icon
+ * at every width (as it is on a phone in some toolbars), with a badge for
+ * how many filters are on; what it shows is in its name and tooltip.
+ * `maxColumns`: at most this many columns however wide the window - a short
+ * panel's groups stacked two by two rather than spread across the screen.
  */
 export function FilterMenu({
   groups, rows, selected, onChange, icons = {}, title = 'Filter', allLabel = 'Everyone',
   counts: suppliedCounts = null, total = null, shown: suppliedShown = null,
   sorts = null, sort = null, onSort = () => {}, sortHint = null,
-  extra = null, extraActive = 0, extraLabel = null, onReset = null, sections = [], autoHideScrollbar = false, icon: Icon = ListFilter
+  extra = null, extraActive = 0, extraLabel = null, onReset = null, sections = [], autoHideScrollbar = false, icon: Icon = ListFilter, iconOnly = false,
+  maxColumns = 4
 }) {
   const [open, setOpen] = useState(false);
   const scrollActivity = useAutoHideScrollbar();
@@ -78,12 +83,15 @@ export function FilterMenu({
   const way = field?.directions.find((option) => option.id === wayId) || field?.directions[0];
   const sorted = Boolean(sorts && sort && sort !== usualSort);
   const sortOnly = Boolean(sorts) && !groups.length && !sections.length && !extra;
-  const described = sortOnly ? `${title}: ${field.label}, ${way.label}` : `${title}: ${summary}${sorted ? `, ${field.label} ${way.label}` : ''}`;
+  // Its name says how many filters are on, so the badge's number (all that shows of it, as its icon) is read out too.
+  const onCount = active === 1 ? '1 filter on, ' : '';
+  const described = sortOnly ? `${title}: ${field.label}, ${way.label}`
+    : `${title}: ${onCount}${active > 1 ? `${active} filters on` : summary}${sorted ? `, ${field.label} ${way.label}` : ''}`;
 
   // Its fields, its heading and the direction switch under them.
   // Optional custom controls share the scrollable area, so even a short phone can reach Done.
   const blocks = [...(sorts ? [{ id: 'sort', title: 'Sort by', options: sorts, isSort: true, weight: sorts.length + (sortHint ? 4 : 2) }, ...listed] : listed), ...sections];
-  const columns = packColumns(blocks, columnCount(width));
+  const columns = packColumns(blocks, Math.min(maxColumns, columnCount(width)));
   const layoutKey = sections.map((section) => `${section.id}:${section.weight}`).join(',');
   // Columns or a custom control's height changing can move the panel.
   useLayoutEffect(() => { if (open) reposition(); }, [open, columns.length, layoutKey, reposition]);
@@ -134,7 +142,7 @@ export function FilterMenu({
     <div className="filter-menu" ref={holder}>
       <button
         type="button"
-        className={`button button-secondary filter-trigger${active || sorted ? ' is-active' : ''}${open ? ' is-open' : ''}`}
+        className={`button button-secondary filter-trigger${active || sorted ? ' is-active' : ''}${open ? ' is-open' : ''}${iconOnly ? ' is-icon-only' : ''}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={described}

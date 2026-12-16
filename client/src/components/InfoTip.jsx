@@ -20,8 +20,11 @@ const CLOSE_DELAY = 180;
  * moved left as far as it must to stay on screen, or above it when there is
  * no room below - so no card that clips its content, and no dialog, cuts it
  * off. Inside a switch's label a tap on the (i) does not flip the switch.
+ *
+ * `trigger` (with `triggerClass`) shows something else in place of the (i) -
+ * a student's status sign, whose note lists all their signs.
  */
-export function InfoTip({ label = 'About this page', children }) {
+export function InfoTip({ label = 'About this page', trigger, triggerClass = 'info-tip-button', children }) {
   const [open, setOpen] = useState(false);
   // Opened by a tap or click: it stays when the pointer leaves.
   const [pinned, setPinned] = useState(false);
@@ -99,9 +102,9 @@ export function InfoTip({ label = 'About this page', children }) {
     // and is left to do what it does.
     <span className="info-tip" ref={holder} onPointerEnter={hoverIn} onPointerLeave={hoverOut}
       onClick={(event) => { if (!note.current?.contains(event.target)) event.preventDefault(); }}>
-      <button ref={button} type="button" className={`info-tip-button${open ? ' is-open' : ''}`} aria-label={label}
+      <button ref={button} type="button" className={`${triggerClass}${open ? ' is-open' : ''}`} aria-label={label}
         aria-expanded={open} aria-controls={open ? noteId : undefined} onClick={onClick}>
-        <Info size={17} aria-hidden="true"/>
+        {trigger || <Info size={17} aria-hidden="true"/>}
       </button>
       {open && createPortal(
         <span ref={note} id={noteId} role="note" className="info-tip-note" data-panel-child="" onPointerEnter={hoverIn} onPointerLeave={hoverOut}

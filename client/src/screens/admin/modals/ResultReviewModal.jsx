@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Lock, ScrollText, Undo2, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, History, Lock, Undo2, X } from 'lucide-react';
 import { api, post } from '../../../lib/api.js';
 import { shortDateTime } from '../../../lib/format.js';
 import { Modal } from '../../../components/Modal.jsx';
@@ -21,7 +21,25 @@ const toTheSecond = (value) => new Intl.DateTimeFormat(undefined, { hour: '2-dig
  * what they wrote. `packed`: the options two across, for a question too tall
  * for the window one under another.
  */
-function AnswerBody({ question, answer, packed = false }) {
+function AnswerBody({ question, answer, packed = false, fileUrl = null }) {
+  // A file-upload question: its files - pictures shown in place, the rest to open (domain/answer-files.js).
+  if (question.upload) {
+    const files = answer.files || [];
+    if (!files.length) return <p className="review-none">No files added.</p>;
+    return (
+      <ul className="review-files">
+        {files.map((file) => (
+          <li key={file.id}>
+            {['image/jpeg', 'image/png', 'image/webp'].includes(file.type) && fileUrl && (
+              <a href={fileUrl(file.id)} target="_blank" rel="noopener noreferrer" className="review-file-picture"><img src={fileUrl(file.id)} alt={file.name} loading="lazy"/></a>
+            )}
+            <a href={fileUrl ? fileUrl(file.id) : undefined} target="_blank" rel="noopener noreferrer">{file.name}</a>
+            {file.late && <span className="review-file-late">arrived late</span>}
+          </li>
+        ))}
+      </ul>
+    );
+  }
   if (question.manualGrading) {
     return answer.answered && answer.answerText
       ? <div className="review-written">{answer.answerText}</div>
@@ -252,7 +270,7 @@ export function ResultReviewModal({ code, startAt = null, startQuestion = null, 
     <Modal label="Review results" onClose={onClose} className="review-sheet">
       {/* The student on screen - by question, the one whose answer this is: on to what they did while writing. */}
       {ready && paper && onOpenLog && (
-        <SheetSwitch icon={ScrollText} label="Activity log" short="Log" tip={`${paper.name}'s activity log`} who={paper.name} onClick={() => onOpenLog(paper.registrationId, { sapId: paper.sapId, name: paper.name })}/>
+        <SheetSwitch icon={History} label="Log" tip={`${paper.name}'s activity log`} who={paper.name} onClick={() => onOpenLog(paper.registrationId, { sapId: paper.sapId, name: paper.name })}/>
       )}
       <div className="review-bar">
         <div className="review-column">
@@ -345,13 +363,14 @@ export function ResultReviewModal({ code, startAt = null, startQuestion = null, 
                   {mode === 'question'
                     ? <strong className="review-who"><span className="person-avatar" aria-hidden="true">{initialsOf(paper.name)}</span><PersonLink email={paper.email} guest={paper.accountType === 'guest'}>{paper.name}</PersonLink>{paper.sapId ? <span>{paper.sapId}</span> : null}</strong>
                     : <strong>Question {answer.position} <span>of {paper.answers.length}</span></strong>}
-                  <span className="review-card-meta">{TYPE_NAMES[shown.type]} · out of {shown.maxMarks}{mode === 'question' ? ` · Q${shown.number}` : ''}</span>
+                  <span className="review-card-meta">{shown.upload ? 'File upload' : TYPE_NAMES[shown.type]} · out of {shown.maxMarks}{mode === 'question' ? ` · Q${shown.number}` : ''}</span>
                 </div>
                 <span className={`review-state is-${state}`}>{STATE_WORDS[state]}{answer.overridden ? ' · changed' : ''}</span>
               </header>
               <RichText className="review-prompt" text={shown.prompt}/>
               {shown.image && <QuestionImage image={shown.image} label="Picture for this question" compact/>}
-              <AnswerBody question={shown} answer={answer} packed={packed === shownKey}/>
+              <AnswerBody question={shown} answer={answer} packed={packed === shownKey}
+                fileUrl={(fileId) => `/api/admin/tests/${encodeURIComponent(code)}/registrations/${encodeURIComponent(paper.registrationId)}/files/${encodeURIComponent(fileId)}`}/>
               {/* Held on the student's device by a lost connection, and taken after its time: theirs to judge. */}
               {answer.late && (
                 <p className="notice review-late">

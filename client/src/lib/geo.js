@@ -19,6 +19,10 @@
  *  - A laptop with location switched off in Windows or macOS refuses at once
  *    too, with no question - and was told to change a setting in the browser
  *    only, and to "allow it on your phone". Laptops get their own steps.
+ *  - A question nobody answered - out of sight, shrunk to an icon in the
+ *    address bar - was reported as "took too long", with GPS and Wi-Fi steps
+ *    that could not help. The browser says when its question is still open,
+ *    and that is its own reason now: `unanswered`.
  */
 
 const HIGH_ACCURACY_MS = 12_000;
@@ -130,6 +134,21 @@ function guidance(reason, { asked, accuracyMeters } = {}) {
       `Not asked at all? ${systemStep}`,
       reloadStep
     ] };
+  }
+  if (reason === 'unanswered') {
+    // The browser's question is still open - nothing to change in Settings.
+    // The buttons below it differ (Try again; on the paper, Check my location
+    // now), so the steps name none.
+    return {
+      title: 'The location question was not answered',
+      steps: [
+        desktop
+          ? `${browser === 'your browser' ? 'Your browser' : browser} may still be asking: click the location icon in the address bar and choose Allow.`
+          : 'The question may still be on screen - at the top or bottom, or behind a small location icon in the address bar. Tap it and choose Allow.',
+        `Nothing there? ${desktop ? 'Click' : 'Tap'} the button below to be asked again, and choose Allow.`,
+        'Once location is allowed, this page finds it by itself.'
+      ]
+    };
   }
   if (reason === 'imprecise' && desktop) {
     return {
@@ -293,7 +312,16 @@ export function getBrowserLocation({ patienceMs = LOCATION_PATIENCE_MS, settleMs
     timer = setTimeout(() => { const best = watch.best(); if (best) resolve(best); else reject({ code: 3 }); }, patienceMs);
   });
   return Promise.race([reading, giveUp])
-    .catch((error) => { throw new LocationProblem(reasonFor(error), { asked: error?.code === 1 ? Date.now() - started >= ANSWERED_MS : undefined }); })
+    .catch(async (error) => {
+      const elapsed = Date.now() - started;
+      let reason = reasonFor(error);
+      // Out of time while the browser still waits for an answer to its own
+      // question: nothing is slow or blocked - the question went unanswered,
+      // often out of sight (shrunk to an icon in the address bar, or behind
+      // another window). "Took too long" sent students to GPS and Wi-Fi.
+      if (reason === 'timeout' && await locationPermission() === 'prompt') reason = 'unanswered';
+      throw new LocationProblem(reason, { asked: error?.code === 1 ? elapsed >= ANSWERED_MS : undefined });
+    })
     .finally(() => { over = true; clearTimeout(timer); watch.stop(); });
 }
 

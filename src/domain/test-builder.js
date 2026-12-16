@@ -8,6 +8,8 @@ import { buildTypeSeconds, hasQuestionTimers, secondsOrNull, strictEstimateSecon
 import { buildTypeMarks, marksField } from './marks.js';
 import { END_MODES } from './attempt-rules.js';
 import { imageField } from './question-image.js';
+import { readUploadRules } from './answer-files.js';
+import { MAX_SECTION_ID, buildSections, lastClockEndMs } from './sections.js';
 
 export const RESULT_RELEASE_MODES = ['instant', 'after_quiz', 'admin'];
 /** How many answer options a choice question may have. */
@@ -108,14 +110,21 @@ function buildQuestion(rawQuestion, index) {
   // Its lines are kept: bullet points and numbered steps are one per line.
   const prompt = tidyLines(rawQuestion.prompt);
   if (prompt.length < 3 || prompt.length > 3000) throw new PublicTestError(400, `Question ${index + 1} must be between 3 and 3000 characters.`);
-  const type = ['short', 'msq', 'mcq'].includes(rawQuestion.type) ? rawQuestion.type : null;
+  const type = ['short', 'msq', 'mcq', 'file'].includes(rawQuestion.type) ? rawQuestion.type : null;
   if (!type) throw new PublicTestError(400, `Question ${index + 1} has an invalid type.`);
   // Its own time under strict timing, and its own marks: null follows the test's default for its type.
   const timeSeconds = secondsOrNull(rawQuestion.timeSeconds, `Question ${index + 1}'s time`);
   const marks = marksField(rawQuestion.marks, `Question ${index + 1}'s marks`);
   // A picture, added in the editor (its id and size; the bytes are kept apart).
   const image = imageField(rawQuestion.image, `Question ${index + 1}`);
-  if (type === 'short') return { prompt, type, options: [], correctOptions: [], timeSeconds, marks, image };
+  // The section it is in (domain/sections.js); null on a test without sections.
+  const sectionId = asInteger(rawQuestion.sectionId, 1, MAX_SECTION_ID);
+  // Answered with files: a written answer marked by hand, its rules alongside (domain/answer-files.js). The editor
+  // sends one as a short answer with its `upload` rules (it counts as one in the mix); a quiz file may say 'file'.
+  if (type === 'file' || (type === 'short' && rawQuestion.upload)) {
+    return { prompt, type: 'short', options: [], correctOptions: [], timeSeconds, marks, image, sectionId, upload: readUploadRules(rawQuestion.upload, `Question ${index + 1}`) };
+  }
+  if (type === 'short') return { prompt, type, options: [], correctOptions: [], timeSeconds, marks, image, sectionId, upload: null };
 
   if (!Array.isArray(rawQuestion.options) || rawQuestion.options.length < MIN_OPTIONS || rawQuestion.options.length > MAX_OPTIONS) {
     throw new PublicTestError(400, `Question ${index + 1} needs ${MIN_OPTIONS} to ${MAX_OPTIONS} answer options.`);
@@ -126,7 +135,7 @@ function buildQuestion(rawQuestion, index) {
     throw new PublicTestError(400, `Choose valid correct answer(s) for question ${index + 1}.`);
   }
   if (type === 'mcq' && correctOptions.length !== 1) throw new PublicTestError(400, `Question ${index + 1} is single-choice, so select one correct answer.`);
-  return { prompt, type, options, correctOptions, timeSeconds, marks, image };
+  return { prompt, type, options, correctOptions, timeSeconds, marks, image, sectionId, upload: null };
 }
 
 /**
@@ -135,8 +144,9 @@ function buildQuestion(rawQuestion, index) {
  * `endsAt` is the wall-clock deadline the admin actually sets, defaulting to
  * start + estimate but free to be anything after the start.
  * `keepPrevious`: the test is running with going back on, which stays on.
+ * `checkSectionEnds`: refuse a section on the clock that ends after the test.
  */
-export function buildTest(raw, { keepPrevious = false } = {}) {
+export function buildTest(raw, { keepPrevious = false, checkSectionEnds = true } = {}) {
   const title = cleanText(raw.title, 'Test title', 3, 120);
   const instructions = String(raw.instructions || '').trim().slice(0, 2000);
   const fullscreenExitLimit = asInteger(raw.fullscreenExitLimit ?? 3, 0, 20);
@@ -159,8 +169,12 @@ export function buildTest(raw, { keepPrevious = false } = {}) {
   // Which devices may sit it: any, phones (and tablets) only, or laptops (and
   // desktops) only - see domain/device.js. Any, unless the admin chooses.
   const devices = DEVICE_RULES.includes(raw.devices) ? raw.devices : 'any';
+  // Sections (domain/sections.js) group the questions; each draws its own and
+  // may have its own time. They take the place of strict timing's per-question
+  // timers, so a test with sections is never strict.
+  const sectioned = Array.isArray(raw.sections) && raw.sections.length > 0;
   // Strict timing: a time per question, one at a time, forward only.
-  const strictTiming = raw.strictTiming === true;
+  const strictTiming = raw.strictTiming === true && !sectioned;
   // Whether students may move on before a question's time runs out. Off, a
   // timed question stays on screen for its full time.
   const strictNext = raw.strictNext !== false;
@@ -183,7 +197,10 @@ export function buildTest(raw, { keepPrevious = false } = {}) {
   if (!Array.isArray(raw.questions) || raw.questions.length < 1 || raw.questions.length > 100) {
     throw new PublicTestError(400, 'Add between 1 and 100 questions.');
   }
-  const questions = raw.questions.map(buildQuestion);
+  const built = raw.questions.map(buildQuestion);
+  const sectionPlan = sectioned ? buildSections(raw, built) : null;
+  // Without sections no question keeps one (a test whose sections were taken away).
+  const questions = sectionPlan ? built : built.map((question) => ({ ...question, sectionId: null }));
   // Going back, on a paper held one at a time: only with no question timers -
   // a timed question closes once it is left, so a timed paper goes forward
   // only, with or without Next. (Free papers go back anyway.) A running test
@@ -192,14 +209,22 @@ export function buildTest(raw, { keepPrevious = false } = {}) {
     && (keepPrevious || !hasQuestionTimers({ strictTiming, typeSeconds, questions }));
 
   const hasQuestionMix = raw.questionMix !== undefined || raw.question_mix !== undefined;
-  const questionMix = hasQuestionMix ? questionMixFrom(raw.questionMix ?? raw.question_mix, questions) : null;
+  // With sections, the test's mix is theirs added up.
+  const questionMix = sectionPlan ? sectionPlan.questionMix
+    : hasQuestionMix ? questionMixFrom(raw.questionMix ?? raw.question_mix, questions) : null;
   const questionCount = questionMix ? questionMixCount(questionMix) : asInteger(raw.questionCount, 1, questions.length);
   if (questionCount === null) throw new PublicTestError(400, 'Questions shown per student is invalid.');
 
-  const estimatedSeconds = (strictTiming && strictEstimateSeconds({ questions, typeSeconds }, questionMix, ESTIMATE_SECONDS))
-    || estimateSeconds(questionMix, questionCount);
+  const estimatedSeconds = sectionPlan ? sectionPlan.estimatedSeconds
+    : (strictTiming && strictEstimateSeconds({ questions, typeSeconds }, questionMix, ESTIMATE_SECONDS)) || estimateSeconds(questionMix, questionCount);
   const schedule = buildSchedule(raw, estimatedSeconds);
   const { opensAtMs, endsAtMs } = schedule;
+  // A section on the clock that ends after the whole test would be cut short.
+  const lastSectionEnd = sectionPlan ? lastClockEndMs(sectionPlan) : null;
+  // (Once it runs, ending it earlier is the teacher's call: `checkSectionEnds` off.)
+  if (checkSectionEnds && lastSectionEnd !== null && endsAtMs !== null && lastSectionEnd > endsAtMs) {
+    throw new PublicTestError(400, "A section ends after the test does. Move the test's end time later, or the section's earlier.");
+  }
 
   return {
     title,
@@ -236,6 +261,11 @@ export function buildTest(raw, { keepPrevious = false } = {}) {
     locationRadiusMeters,
     locationLatitude,
     locationLongitude,
+    // Sections: none ([]) unless the test has them (domain/sections.js).
+    sections: sectionPlan ? sectionPlan.sections : [],
+    sectionsInOrder: sectionPlan ? sectionPlan.sectionsInOrder : false,
+    // Inside each section, sat one at a time: 'free' or 'forward' (a section may say otherwise).
+    sectionFlow: sectionPlan ? sectionPlan.sectionFlow : 'free',
     questions
   };
 }

@@ -11,6 +11,8 @@ const FacultyHome = lazyScreen(screens.facultyHome, 'FacultyHome');
 const UsersScreen = lazyScreen(screens.users, 'UsersScreen');
 const AttendanceListScreen = lazyScreen(screens.attendanceList, 'AttendanceListScreen');
 const AttendanceSessionScreen = lazyScreen(screens.attendanceSession, 'AttendanceSessionScreen');
+const AssignmentsScreen = lazyScreen(screens.assignments, 'AssignmentsScreen');
+const TeacherAssignmentScreen = lazyScreen(screens.teacherAssignment, 'TeacherAssignmentScreen');
 
 /**
  * `code` is the admin route: 'portal' for the home page, 'tests' for the quiz
@@ -58,6 +60,12 @@ export function AdminScreen({ code, area = 'quizzes', navigation, auth, go, show
     screen = session
       ? <AttendanceSessionScreen key={session} code={session.toUpperCase()} go={go} showToast={showToast}/>
       : <AttendanceListScreen go={go} showToast={showToast}/>;
+  } else if (code === 'assignments') {
+    // One assignment (?assignment=ASG-...), or all of them.
+    const one = navigation?.assignment;
+    screen = one
+      ? <TeacherAssignmentScreen key={one} code={one} tab={navigation?.tab} go={go} showToast={showToast}/>
+      : <AssignmentsScreen go={go} showToast={showToast}/>;
   } else if (code === 'users') {
     screen = <UsersScreen currentEmail={auth.user.email} canManage={auth.user.canManageUsers} showToast={showToast}/>;
   } else {

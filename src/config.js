@@ -47,7 +47,11 @@ export const config = {
     softActiveRequests: atLeast(process.env.SOFT_ACTIVE_REQUESTS, 600, 10),
     hardActiveRequests: atLeast(process.env.HARD_ACTIVE_REQUESTS, 8_000, 20),
     exportWorkers: atLeast(process.env.EXPORT_WORKERS, 1, 1),
-    exportQueueLimit: atLeast(process.env.EXPORT_QUEUE_LIMIT, 24, 1)
+    exportQueueLimit: atLeast(process.env.EXPORT_QUEUE_LIMIT, 24, 1),
+    // Files received at once by one process (hand-ins, test answers). Past
+    // this, a browser is told to send again in a moment - it does, by itself -
+    // so a deadline's crowd never takes every database connection from a quiz.
+    uploadSlots: atLeast(process.env.UPLOAD_SLOTS, 24, 1)
   },
   sessionSecret: process.env.SESSION_SECRET || 'development-secret-change-me',
   publicBaseUrl: String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/$/, ''),

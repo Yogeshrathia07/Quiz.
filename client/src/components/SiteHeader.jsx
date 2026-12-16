@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BarChart3, ChevronDown, ClipboardList, House, KeyRound, LogOut, Menu, School, UserCheck, Users, X } from 'lucide-react';
+import { BarChart3, ChevronDown, ClipboardCheck, ClipboardList, House, KeyRound, LogOut, Menu, School, UserCheck, Users, X } from 'lucide-react';
 import { BRAND } from '../brand.js';
 import { primaryLinkOf } from '../lib/admin-navigation.js';
 
@@ -47,6 +47,8 @@ export function SiteHeader({ auth, route, go, onChangePassword, onSignOut }) {
     user && !user.isGuest && { id: 'classrooms', url: '/?page=classrooms', label: 'Classrooms', icon: School },
     isAdmin && { id: 'quizzes', url: '/?admin=quizzes', label: 'Quizzes', icon: ClipboardList },
     isAdmin && { id: 'results', url: '/?admin=results', label: 'Results', icon: BarChart3 },
+    // Work handed in as files: the teacher's assignments, or a student's own.
+    user && !user.isGuest && { id: 'assignments', url: isAdmin ? '/?admin=assignments' : '/?page=assignments', label: 'Assignments', icon: ClipboardCheck },
     isAdmin && { id: 'attendance', url: '/?admin=attendance', label: 'Attendance', icon: UserCheck },
     user?.canManageUsers && { id: 'users', url: '/?admin=users', label: 'Users', icon: Users }
   ].filter(Boolean);

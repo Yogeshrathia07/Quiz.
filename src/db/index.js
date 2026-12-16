@@ -121,6 +121,56 @@ export async function initializeDatabase() {
     { key: { classCode: 1, id: 1 }, unique: true },
     { key: { classCode: 1, createdAt: -1 } }
   ]);
+  // Assignments (services/assignment-service.js): the assignment, who may hand
+  // in to one outside a classroom, one hand-in per student (or group), and the
+  // groups with one document per member - so "one group each" is held by the
+  // database itself, like one place per person in a class.
+  await database.collection('assignments').createIndexes([
+    { key: { code: 1 }, unique: true },
+    { key: { ownerEmail: 1, createdAt: -1 } },
+    { key: { classCode: 1, dueAt: -1 }, partialFilterExpression: { classCode: { $type: 'string' } }, name: 'assignments_by_classroom' },
+    // The scheduler's pass for assignments that stopped taking hand-ins (services/assignment-service.js handInWhenClosed).
+    { key: { sweptAt: 1, closesAt: 1 } }
+  ]);
+  await database.collection('assignmentPeople').createIndexes([
+    { key: { assignmentCode: 1, email: 1 }, unique: true },
+    { key: { assignmentCode: 1, status: 1 } },
+    { key: { email: 1, status: 1 } }
+  ]);
+  await database.collection('submissions').createIndexes([
+    // One hand-in per student, or per group ('g:' + its id).
+    { key: { assignmentCode: 1, ownerKey: 1 }, unique: true },
+    { key: { id: 1 }, unique: true },
+    { key: { assignmentCode: 1, status: 1 } },
+    { key: { studentEmail: 1 }, partialFilterExpression: { studentEmail: { $type: 'string' } }, name: 'submissions_by_student' }
+  ]);
+  // Groups had a join code once; without one, its unique index would refuse every group after the first.
+  await database.collection('assignmentGroups').dropIndex('assignmentCode_1_joinCode_1').catch((error) => {
+    if (!['IndexNotFound', 'NamespaceNotFound'].includes(error?.codeName)) throw error;
+  });
+  await database.collection('assignmentGroups').createIndexes([
+    { key: { id: 1 }, unique: true },
+    { key: { assignmentCode: 1, status: 1 } }
+  ]);
+  // A student's request to join a group: one at a time per assignment, enforced by the database.
+  await database.collection('groupRequests').createIndexes([
+    { key: { assignmentCode: 1, email: 1 }, unique: true },
+    { key: { groupId: 1, status: 1 } }
+  ]);
+  await database.collection('groupMembers').createIndexes([
+    { key: { assignmentCode: 1, email: 1 }, unique: true },
+    { key: { groupId: 1 } },
+    { key: { email: 1 } }
+  ]);
+  // Files handed in, and those added to a file-upload question: the clean-up
+  // pass looks for ones never attached to anything (an upload cut off between
+  // storing and saving), and a deleted assignment or test finds its own.
+  for (const bucket of ['submissionFiles', 'answerFiles']) {
+    await database.collection(`${bucket}.files`).createIndexes([
+      { key: { 'metadata.attached': 1, uploadDate: 1 } },
+      { key: { [bucket === 'submissionFiles' ? 'metadata.assignmentCode' : 'metadata.testCode']: 1 } }
+    ]);
+  }
   await database.collection('studentProfiles').createIndexes([
     { key: { email: 1 }, unique: true },
     { key: { sapId: 1 }, unique: true }
@@ -155,6 +205,34 @@ export const classMembers = () => database.collection('classMembers');
 export const classMaterials = () => database.collection('classMaterials');
 // The files themselves, in chunks (a lecture's slides are far past one document's 16 MB).
 export const classFiles = () => new GridFSBucket(database, { bucketName: 'classFiles' });
+// An assignment: { code, ownerEmail, classCode, title, instructions, attachments, opensAt, dueAt, lateMode, lateUntil, closesAt, accept, maxFiles, maxMB, marks, classWork, mode, groups, ... }.
+export const assignments = () => database.collection('assignments');
+// Who may hand in to an assignment outside a classroom: { assignmentCode, email, name, sapId, status, addedBy, requestedAt, decidedAt }.
+export const assignmentPeople = () => database.collection('assignmentPeople');
+// One hand-in per student or group: { id, assignmentCode, ownerKey, studentEmail | groupId, status, files, done, submittedAt, late, marks, ... }.
+export const submissions = () => database.collection('submissions');
+// A group for one assignment: { id, assignmentCode, name, description, leaderEmail (its admin), status, size, entryOpen, membersVisible, frozenAt, ... }; its people in groupMembers.
+export const assignmentGroups = () => database.collection('assignmentGroups');
+// A request to join a group: { assignmentCode, email, groupId, name, sapId, status: 'pending' | 'declined', requestedAt }.
+export const groupRequests = () => database.collection('groupRequests');
+export const groupMembers = () => database.collection('groupMembers');
+// Files students hand in, the teacher's own files on an assignment, and files added to a test's file-upload question.
+export const submissionFiles = () => new GridFSBucket(database, { bucketName: 'submissionFiles' });
+export const assignmentFiles = () => new GridFSBucket(database, { bucketName: 'assignmentFiles' });
+export const answerFiles = () => new GridFSBucket(database, { bucketName: 'answerFiles' });
+/** The files collection behind a bucket, for marking a stored file attached (or finding ones that never were). */
+export const bucketFiles = (bucketName) => database.collection(`${bucketName}.files`);
+
+/** Whether the database answers, for the health check. */
+export async function pingDatabase() {
+  if (!database) return false;
+  try {
+    await database.command({ ping: 1 }, { timeoutMS: 2_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export async function closeDatabase() {
   await client.close();

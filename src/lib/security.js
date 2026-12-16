@@ -48,8 +48,10 @@ const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'"
 ].join('; ');
 
-// Location for the venue check, fullscreen for the paper; nothing else.
-const PERMISSIONS_POLICY = 'camera=(), microphone=(), payment=(), usb=(), geolocation=(self), fullscreen=(self)';
+// Location for the venue check and class work, fullscreen for the paper, the
+// camera for a photo taken inside the test page (a file-upload question) -
+// this site's own pages only; nothing else.
+const PERMISSIONS_POLICY = 'camera=(self), microphone=(), payment=(), usb=(), geolocation=(self), fullscreen=(self)';
 
 export function securityHeaders(req, res, next) {
   res.set({

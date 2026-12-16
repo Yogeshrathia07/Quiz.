@@ -1,21 +1,52 @@
 import { useRef, useState } from 'react';
-import { ImagePlus, Plus, Star, X } from 'lucide-react';
-import { ChoiceCards } from '../../components/FormControls.jsx';
+import { Check, ImagePlus, Plus, Star, X } from 'lucide-react';
+import { Stepper, SwitchRow } from '../../components/FormControls.jsx';
+import { MAX_FILE_MB } from '../../../../src/domain/file-types.js';
+import { FILE_KIND_OPTIONS, kindsSummary } from '../../lib/file-kind-options.js';
+import { PickMenu } from '../../components/PickMenu.jsx';
+import { ANSWER_FILES_MAX, DEFAULT_ANSWER_KINDS } from '../../../../src/domain/answer-files.js';
 import { HoverText } from '../../components/useHoverHint.jsx';
 import { PromptField } from './PromptField.jsx';
 import {
-  MAX_OPTIONS, MIN_OPTIONS, QUESTION_TYPES, marksLabel, questionMarksFor, withOptionAdded, withOptionRemoved
+  MAX_OPTIONS, MIN_OPTIONS, marksLabel, questionMarksFor, withOptionAdded, withOptionRemoved
 } from '../../lib/quiz.js';
 import { uploadFile } from '../../lib/api.js';
 import { compressImage, sizeLabel } from '../../lib/image-compress.js';
 import { QuestionImage } from '../../components/QuestionImage.jsx';
 
-const TYPE_TITLES = { mcq: 'Single choice', msq: 'Multiple choice', short: 'Short answer' };
+const TYPE_TITLES = { mcq: 'Single choice', msq: 'Multiple choice', short: 'Short answer', file: 'File upload' };
 const TYPE_ABOUT = {
   mcq: 'One correct option; marked automatically.',
   msq: 'One or more correct options; right only when exactly those are picked. Marked automatically.',
-  short: 'Students write their answer; you mark it yourself.'
+  short: 'Students write their answer; you mark it yourself.',
+  file: 'Students upload a photo of their working or a file; you mark it yourself. Counts as a short answer in the question mix.'
 };
+const ANSWER_TYPES = ['mcq', 'msq', 'short', 'file'];
+const DEFAULT_UPLOAD = { accept: DEFAULT_ANSWER_KINDS, maxFiles: 1, maxMB: 5, camera: 'allowed' };
+
+/**
+ * A file-upload question's rules: the kinds of file it takes, how many and
+ * how big - and Camera only, where a photo taken inside the test page is the
+ * only way in, so the student never leaves the paper to pick a file.
+ */
+function UploadRules({ upload, index, onChange }) {
+  const set = (patch) => onChange({ ...upload, ...patch });
+  const only = upload.camera === 'only';
+  return (
+    <div className="question-upload-rules">
+      <SwitchRow checked={only} onChange={(value) => set({ camera: value ? 'only' : 'allowed', ...(value ? { accept: ['pictures'] } : {}) })}
+        title="Camera only" description="Students take a photo inside the test page - they never leave it to pick a file. Needs the site on HTTPS. Off: they may also choose a file from the device; leaving the page for the picker is allowed for up to a minute."/>
+      <div className="asg-fields is-files">
+        {!only && (
+          <PickMenu id={`question-${index}-kinds`} className="is-wide" label="File types" multiple options={FILE_KIND_OPTIONS} value={upload.accept} summary={kindsSummary}
+            onChange={(accept) => set({ accept })}/>
+        )}
+        <Stepper id={`question-${index}-files`} label="Files at most" value={upload.maxFiles} min={1} max={ANSWER_FILES_MAX} onChange={(value) => set({ maxFiles: value })}/>
+        <Stepper id={`question-${index}-mb`} label="Size of each" value={upload.maxMB} min={1} max={MAX_FILE_MB} unit="MB" onChange={(value) => set({ maxMB: value })}/>
+      </div>
+    </div>
+  );
+}
 const MARK_CHOICES = [0.5, 1, 2, 3, 4, 5, 10];
 const hasOwn = (value) => value !== undefined && value !== null && value !== '';
 
@@ -163,13 +194,17 @@ function OptionsEditor({ question, index, onToggleCorrect, update }) {
  * correct ones ticked. Its time is the test's - set in Question settings,
  * never per question.
  */
-export function QuestionEditor({ question, index, canRemove, onChange, onRemove, typeMarks, onPapers = 0 }) {
+export function QuestionEditor({ question, index, canRemove, onChange, onRemove, typeMarks, onPapers = 0, sections = [], sectionLocked = false, onDone = null }) {
   const update = (patch) => onChange(index, { ...question, ...patch });
 
-  const changeType = (type) => update(type === 'short'
-    ? { type, options: [], correctOptions: [] }
+  const changeType = (type) => update(type === 'file'
+    // Kept as a short answer with its rules: it counts as one in the mix, and marks as one.
+    ? { type: 'short', upload: question.upload || DEFAULT_UPLOAD, options: [], correctOptions: [] }
+    : type === 'short'
+    ? { type, upload: null, options: [], correctOptions: [] }
     : {
       type,
+      upload: null,
       options: question.options.length >= MIN_OPTIONS ? question.options : ['', '', '', ''],
       // One correct answer for a single choice: the first of those ticked.
       correctOptions: question.correctOptions.length ? (type === 'mcq' ? question.correctOptions.slice(0, 1) : question.correctOptions) : ['0']
@@ -198,27 +233,41 @@ export function QuestionEditor({ question, index, canRemove, onChange, onRemove,
   return (
     <article className="question-editor">
       {signs}
-      <PromptField value={question.prompt} onChange={(prompt) => update({ prompt })}/>
+      <PromptField value={question.prompt} onChange={(prompt) => update({ prompt })} minLength={3}/>
       <QuestionPicture image={question.image || null} onChange={(image) => update({ image })}/>
 
-      <ChoiceCards
-        label="Answer type"
-        idPrefix={`question-${index}-type`}
-        value={question.type}
-        onChange={changeType}
-        options={QUESTION_TYPES.map((type) => ({ value: type, title: TYPE_TITLES[type], description: TYPE_ABOUT[type] }))}
-      />
+      {/* One box that opens the four types, each with a line on what it is - not all four laid out at once. */}
+      <PickMenu id={`question-${index}-type`} className="question-type-pick" label="Answer type" value={question.upload ? 'file' : question.type} onChange={changeType}
+        options={ANSWER_TYPES.map((type) => ({ value: type, title: TYPE_TITLES[type], description: TYPE_ABOUT[type] }))}/>
+      {question.upload && <UploadRules upload={question.upload} index={index} onChange={(upload) => update({ upload })}/>}
 
       <div className="question-settings">
+        {sections.length > 0 && (
+          // Which section it is in (lib/sections.js). Fixed once the test has started, for a question students may have.
+          <div className="question-time question-section-pick">
+            <label className="field-label" htmlFor={`question-${index}-section`}>Section</label>
+            <select id={`question-${index}-section`} name="question-section" className="select" required disabled={sectionLocked}
+              value={question.sectionId ?? ''} onChange={(event) => update({ sectionId: Number(event.target.value) })}>
+              {!sections.some((section) => section.id === question.sectionId) && <option value="" disabled>Choose its section</option>}
+              {sections.map((section, position) => <option key={section.id} value={section.id}>{section.name || `Section ${position + 1}`}</option>)}
+            </select>
+          </div>
+        )}
         <QuestionMarks question={question} typeMarks={typeMarks} onChange={(marks) => update({ marks })}/>
       </div>
 
       {question.type === 'short' ? null : (
         <OptionsEditor question={question} index={index} onToggleCorrect={toggleCorrect} update={update}/>
       )}
-      {canRemove && (
+      {/* Done folds the editor away - after adding a picture, say - without tapping outside it. */}
+      {(canRemove || onDone) && (
         <div className="question-editor-foot">
-          <button className="button button-danger button-small" type="button" onClick={() => onRemove(index)}>Remove question</button>
+          {canRemove && <button className="button button-danger button-small" type="button" onClick={() => onRemove(index)}>Remove question</button>}
+          {onDone && (
+            <button className="button button-secondary button-small question-editor-done" type="button" onClick={onDone}>
+              <Check size={15} aria-hidden="true"/>Done
+            </button>
+          )}
         </div>
       )}
     </article>

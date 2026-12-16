@@ -14,6 +14,7 @@ import { config } from '../config.js';
 import { classifyLocationCheck } from './attempt-service.js';
 import { issueGuestSession, sapIdForStudent } from './registration-service.js';
 import { classRosterMembers, ownedClassCode } from './classroom-service.js';
+import { peopleMatching } from './people-search.js';
 
 const publicCode = () => `ATT-${randomId(5).toUpperCase().replace(/[-_]/g, 'X')}`;
 const passCookie = (code) => `attend_pass_${code}`;
@@ -171,46 +172,16 @@ export async function setMarkStatuses(req, code, rawIds, action) {
 
 export const setMarkStatus = (req, code, markId, action) => setMarkStatuses(req, code, [markId], action);
 
-const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /**
  * People with a portal account whose name, SAP ID or email contains what the
- * teacher typed - for picking someone to add by hand. A few at most, the
- * closest first, each saying whether they are already on this session.
+ * teacher typed - for picking someone to add by hand (services/people-search.js).
+ * A few at most, the closest first, each saying whether they are already on this session.
  */
 export async function searchPeople(req, code, rawQuery) {
   // Only who is already on it - not every mark's phone and place - for each keystroke.
   const session = await requireOwnedSession(req, code, { 'marks.email': 1 });
-  const query = String(rawQuery ?? '').trim().slice(0, 80);
-  if (query.length < 2) return { people: [] };
-  // What was typed, escaped and matched as plain text, ignoring case.
-  const pattern = { $regex: escapeRegex(query), $options: 'i' };
-  const [profiles, accountList] = await Promise.all([
-    studentProfiles().find({ $or: [{ displayName: pattern }, { sapId: pattern }, { email: pattern }] })
-      .project({ email: 1, displayName: 1, sapId: 1 }).limit(20).toArray(),
-    accounts().find({ $or: [{ displayName: pattern }, { _id: pattern }] })
-      .project({ displayName: 1 }).limit(20).toArray()
-  ]);
-  const found = new Map();
-  for (const account of accountList) found.set(account._id, { email: account._id, name: account.displayName, sapId: null });
-  // A name matched on the account: its SAP ID lives on the profile.
-  const missing = accountList.map((account) => account._id).filter((email) => !profiles.some((profile) => profile.email === email));
-  const extra = missing.length ? await studentProfiles().find({ email: { $in: missing } }).project({ email: 1, displayName: 1, sapId: 1 }).toArray() : [];
-  for (const profile of [...profiles, ...extra]) {
-    found.set(profile.email, {
-      email: profile.email,
-      name: profile.displayName || found.get(profile.email)?.name || '',
-      sapId: isSapId(profile.sapId) ? profile.sapId : null
-    });
-  }
   const onSession = new Set((session.marks || []).map((mark) => mark.email).filter(Boolean));
-  const lower = query.toLowerCase();
-  const rank = (person) => (person.sapId === query || person.email === lower ? 0 : person.name.toLowerCase().startsWith(lower) ? 1 : 2);
-  const people = [...found.values()]
-    .filter((person) => !isGuestAccount(person.email))
-    .map((person) => ({ ...person, name: String(person.name || '').trim() || person.email, marked: onSession.has(person.email) }))
-    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
-    .slice(0, 8);
+  const people = (await peopleMatching(rawQuery)).map((person) => ({ ...person, marked: onSession.has(person.email) }));
   return { people };
 }
 

@@ -28,6 +28,8 @@ const WindowCheckScreen = lazyScreen(screens.windowCheck, 'WindowCheckScreen');
 const ClassroomsScreen = lazyScreen(screens.classrooms, 'ClassroomsScreen');
 const ClassroomScreen = lazyScreen(screens.classroom, 'ClassroomScreen');
 const JoinClassroomScreen = lazyScreen(screens.classroomJoin, 'JoinClassroomScreen');
+const MyAssignmentsScreen = lazyScreen(screens.myAssignments, 'MyAssignmentsScreen');
+const StudentAssignmentScreen = lazyScreen(screens.studentAssignment, 'StudentAssignmentScreen');
 
 /** Who is signed in, as one string: when it changes, nothing held for the last account may show. */
 const accountOf = (status) => (status?.user ? `${status.user.role}:${status.user.email || status.user.name || ''}` : '');
@@ -80,7 +82,11 @@ function currentRoute() {
     // A classroom from inside, and the link one is joined with (screens/classroom). Beside
     // ?admin= (a new quiz or attendance from a class) it only names the class, and is no page of its own.
     classroom: (!query.get('admin') && query.get('classroom')?.toUpperCase()) || null,
-    join: query.get('join')?.toUpperCase() || null
+    join: query.get('join')?.toUpperCase() || null,
+    // An assignment: on its own, a student's page (and where its link opens); beside ?admin=assignments, its teacher's.
+    assignment: query.get('assignment')?.toUpperCase() || null,
+    // A student's assignment open in a popup over the list it was opened from (My assignments, a classroom's tab).
+    open: query.get('open')?.toUpperCase() || null
   };
 }
 
@@ -240,11 +246,12 @@ export default function App() {
   // know more (a test's name) refine it with usePageTitle.
   useEffect(() => {
     document.body.dataset.area = route.test ? 'test' : 'portal';
-    const titles = { attendance: 'Attendance', users: 'Users', tests: 'Quizzes', quizzes: 'Quizzes', results: 'Results', create: 'Create quiz', edit: 'Edit quiz' };
+    const titles = { attendance: 'Attendance', users: 'Users', tests: 'Quizzes', quizzes: 'Quizzes', results: 'Results', create: 'Create quiz', edit: 'Edit quiz', assignments: 'Assignments' };
     const classroomTitle = route.join ? 'Join a classroom' : route.classroom || route.page === 'classrooms' ? 'Classrooms' : null;
     // Faculty reach the results page as their own test attempts.
     const results = auth?.user?.role === 'student' ? 'My results' : 'My test attempts';
-    document.title = pageTitle(route.page === 'results' ? results : route.page === 'window-check' ? 'Browser check' : classroomTitle || titles[route.admin] || (route.attend ? 'Attendance' : null));
+    const assignmentTitle = route.page === 'assignments' || (route.assignment && !route.admin) ? (route.assignment ? 'Assignment' : 'My assignments') : null;
+    document.title = pageTitle(route.page === 'results' ? results : route.page === 'window-check' ? 'Browser check' : classroomTitle || assignmentTitle || titles[route.admin] || (route.attend ? 'Attendance' : null));
   }, [route, auth?.user?.role]);
 
   const { updateAvailable, applyUpdate } = useAppUpdate();
@@ -313,7 +320,13 @@ export default function App() {
     if (route.test) return <StudentScreen code={route.test} auth={auth} refreshAuth={onSignedIn} go={go} showToast={showToast}/>;
     // A classroom's join link opens for anyone - the class's name, then signing in to join it.
     if (route.join) return <JoinClassroomScreen joinCode={route.join} auth={auth} onSignedIn={onSignedIn} go={go} showToast={showToast}/>;
-    if (route.classroom && auth.user && !auth.user.isGuest) return <ClassroomScreen key={route.classroom} code={route.classroom} tab={route.tab} auth={auth} go={go} showToast={showToast}/>;
+    // An assignment's link opens for anyone - its name, then signing in. Its teacher gets their own page of it.
+    if (route.assignment && !route.admin && auth.user?.role === 'admin' && !auth.user.isGuest) {
+      return <AdminScreen code="assignments" area="quizzes" navigation={route} auth={auth} go={go} showToast={showToast}/>;
+    }
+    if (route.assignment && !route.admin) return <StudentAssignmentScreen key={route.assignment} code={route.assignment} auth={auth} onSignedIn={onSignedIn} go={go} showToast={showToast}/>;
+    if (route.page === 'assignments' && auth.user && !auth.user.isGuest) return <MyAssignmentsScreen go={go} showToast={showToast} open={route.open}/>;
+    if (route.classroom && auth.user && !auth.user.isGuest) return <ClassroomScreen key={route.classroom} code={route.classroom} tab={route.tab} open={route.open} auth={auth} go={go} showToast={showToast}/>;
     if (route.page === 'classrooms' && auth.user && !auth.user.isGuest) return <ClassroomsScreen auth={auth} go={go} showToast={showToast}/>;
     if (route.page === 'results' && auth.user && !auth.user.isGuest) return <MyResultsScreen go={go} showToast={showToast} isStudent={auth.user.role === 'student'}/>;
     if (route.result && auth.user && !auth.user.isGuest) return <ResultDetailScreen code={route.result} go={go} showToast={showToast} isStudent={auth.user.role === 'student'}/>;

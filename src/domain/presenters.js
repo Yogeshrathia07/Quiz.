@@ -3,7 +3,8 @@ import { currentMs, dateMs, iso } from '../lib/time.js';
 import { config } from '../config.js';
 import { describeEvent, integrityRecord, integritySummary, keptEvents, locksOnViolation, violationActionOf, warningsBeforeLockOf, warnsOnViolation } from './integrity.js';
 import { activityLog } from './activity.js';
-import { activeQuestions, questionPoolCounts, questionType } from './question-bank.js';
+import { activeQuestions, questionKind, questionPoolCounts, questionType } from './question-bank.js';
+import { answerFileView, answerFilesLine } from './answer-files.js';
 import { attemptDeadlineMs, endModeOf, isAnswered, isAttemptTimeOver, isPerStudent, isTimeOver, isUntimed, startModeOf } from './attempt-rules.js';
 import {
   DEFAULT_TYPE_SECONDS, allowsNext, allowsPrevious, hasQuestionTimers, isStrict, nextOpenAfter, openBefore, openQuestionEndsAt, questionSeconds, reachedOf, strictProgress
@@ -11,6 +12,9 @@ import {
 import { DEVICE_NOTES, deviceRuleOf, kindWord } from './device.js';
 import { DEFAULT_TYPE_MARKS, earnedMarks, paperMarks, paperScore, questionMarks, roundMarks } from './marks.js';
 import { imageView, paperHasImages, questionHasImage, shownGraceMs } from './question-image.js';
+import {
+  hasSections, openSection, opensAtMs, sectionFlowOf, sectionPaper, sectionRecord, sectionStateOf, sectionEndMs, sectionsInOrder, sectionsOf, sectionsView
+} from './sections.js';
 
 const lockWaitMs = () => (Number(config.lockWaitSeconds) || 0) * 1000;
 /**
@@ -71,6 +75,11 @@ export function publicTest(doc) {
     typeMarks: { ...DEFAULT_TYPE_MARKS, ...(doc.typeMarks || {}) },
     locationRequired: Boolean(doc.locationRequired),
     locationRadiusMeters: doc.locationRadiusMeters || null,
+    // Sections (domain/sections.js): [] for none. Names, counts and times only - never which questions.
+    sections: sectionsView(doc),
+    sectionsInOrder: sectionsInOrder(doc),
+    // Inside each section, sat one at a time: 'free' or 'forward' (a section's own `flow` wins).
+    sectionFlow: doc.sectionFlow === 'forward' ? 'forward' : 'free',
     resultReleaseMode: doc.resultReleaseMode,
     resultsReleasedAt: iso(doc.resultsReleasedAt),
     // Marks shown before marking is finished, unmarked answers as not marked yet.
@@ -103,7 +112,10 @@ export function paperQuestion(test, attempt, assigned, atMs) {
     index: assigned.questionIndex,
     number: assigned.questionIndex + 1,
     id: question.id,
-    type: questionType(question),
+    type: questionKind(question),
+    // Answered with files: what it takes, and the files already sent (domain/answer-files.js).
+    upload: question.upload ?? null,
+    files: question.upload ? (answer.files || []).map(answerFileView) : undefined,
     prompt: question.prompt,
     // Its picture, if it has one: where to fetch it and its size, so the page keeps room for it.
     image: imageView(question.image),
@@ -117,7 +129,81 @@ export function paperQuestion(test, attempt, assigned, atMs) {
     locked: isAttemptTimeOver(test, attempt, atMs),
     timeSeconds: isStrict(test) ? questionSeconds(test, question) || null : null,
     // What it is worth, shown on the paper.
-    marks: questionMarks(test, question)
+    marks: questionMarks(test, question),
+    // The section it is in (domain/sections.js), or null.
+    sectionId: hasSections(test) ? question.sectionId ?? null : null
+  };
+}
+
+/**
+ * Sections: the paper's sections for the student's page - each one's name,
+ * its questions and "answer any N". One at a time, also where the student is:
+ * the open section and when it ends, or the one waiting for its clock start
+ * and when that is. Questions in other sections are never sent.
+ */
+/**
+ * A forward-only section (domain/sections.js), on the student's page: where
+ * they are in it and, for each of its questions, its number on the paper and
+ * whether it was answered - the ones left behind only; the open one is on the
+ * page, the ones ahead are blank. Counts only: no question ahead is sent.
+ */
+function forwardTrack(attempt, open) {
+  const numbers = new Map((attempt.questions || []).map((assigned) => [assigned.questionId, assigned.questionIndex + 1]));
+  const track = open.questionIds.map((questionId, position) => ({
+    number: numbers.get(questionId) ?? null,
+    answered: position < open.at && isAnswered(answerFor(attempt, questionId) || {})
+  }));
+  return {
+    at: open.at,
+    count: open.questionIds.length,
+    track,
+    // Answered in this section before the open question: for its "answer any N".
+    answeredBefore: track.filter((entry) => entry.answered).length,
+    lastQuestion: open.at >= open.questionIds.length - 1
+  };
+}
+
+function sectionsSummary(test, attempt, atMs) {
+  const groups = sectionPaper(test, attempt);
+  const inOrder = sectionsInOrder(test);
+  const state = sectionStateOf(attempt);
+  const deadline = attemptDeadlineMs(test, attempt, atMs);
+  const list = groups.map(({ section, questionIds }, position) => ({
+    id: section.id,
+    name: section.name,
+    count: questionIds.length,
+    answerLimit: section.answerLimit ?? null,
+    timeMode: inOrder ? section.timeMode || 'none' : 'none',
+    minutes: inOrder ? section.minutes ?? null : null,
+    // Inside it: 'forward' (one question at a time, final once left) or 'free'.
+    flow: sectionFlowOf(test, section),
+    // One at a time: 'done', 'open', 'waiting' (for its clock start) or 'ahead'.
+    status: !inOrder ? 'open' : position < state.index ? 'done' : position === state.index ? (state.enteredAt ? 'open' : 'waiting') : 'ahead'
+  }));
+  if (!inOrder) return { sections: list, section: null };
+  const current = sectionsOf(test)[state.index] || null;
+  const endMs = current && state.enteredAt ? Math.min(sectionEndMs(test, attempt, atMs, state), deadline) : Infinity;
+  const open = current && state.enteredAt ? openSection(test, attempt, atMs) : null;
+  return {
+    sections: list,
+    section: current ? {
+      index: state.index,
+      total: groups.length,
+      id: current.id,
+      name: current.name,
+      waiting: !state.enteredAt,
+      // Waiting for its clock start: when it opens for everyone.
+      opensAt: !state.enteredAt && Number.isFinite(opensAtMs(current)) ? new Date(opensAtMs(current)).toISOString() : null,
+      // Its own end, or the paper's if that comes first; null with neither.
+      endsAt: Number.isFinite(endMs) ? new Date(endMs).toISOString() : null,
+      // Whether that end closes only the section (the paper carries on) or the whole paper.
+      endsSection: Number.isFinite(endMs) && endMs < deadline,
+      last: state.index >= groups.length - 1,
+      next: groups[state.index + 1] ? { id: groups[state.index + 1].section.id, name: groups[state.index + 1].section.name } : null,
+      // Forward only inside it: one question at a time, final once left.
+      forward: Boolean(open?.forward),
+      ...(open?.forward ? forwardTrack(attempt, open) : {})
+    } : null
   };
 }
 
@@ -253,16 +339,32 @@ export function attemptView(test, attempt, atMs = currentMs(), { venue = null } 
     warningsBeforeLock: warningsBeforeLockOf(test),
     isAway: Boolean(attempt.awaySince),
     // Per-question timing: its clock is paused while the paper is locked or left.
-    strictTiming: isStrict(test)
+    strictTiming: isStrict(test),
+    // Sections (domain/sections.js): whether they are sat one at a time.
+    sectionsInOrder: sectionsInOrder(test)
   };
+  const sectioned = hasSections(test) ? sectionsSummary(test, attempt, atMs) : null;
+  if (sectioned) Object.assign(summary, sectioned);
   if (attempt.status === 'submitted' || attempt.isLocked || attempt.pausedAt) return summary;
   if (isStrict(test)) return { ...summary, ...strictView(test, attempt, atMs) };
+  const ordered = [...(attempt.questions || [])].sort((left, right) => left.questionIndex - right.questionIndex);
+  if (sectioned?.section) {
+    // One section at a time: its questions only, numbered as on the whole paper
+    // but placed (`index`) within the section, which is what the page moves through.
+    // Forward only inside it: the open question alone.
+    const opened = sectioned.section.waiting ? null : openSection(test, attempt, atMs);
+    const open = new Set(!opened ? [] : opened.forward ? [opened.current] : opened.questionIds);
+    return {
+      ...summary,
+      questions: ordered.filter((assigned) => open.has(assigned.questionId))
+        .map((assigned) => paperQuestion(test, attempt, assigned, atMs))
+        .filter(Boolean)
+        .map((question, position) => ({ ...question, index: position }))
+    };
+  }
   return {
     ...summary,
-    questions: [...(attempt.questions || [])]
-      .sort((left, right) => left.questionIndex - right.questionIndex)
-      .map((assigned) => paperQuestion(test, attempt, assigned, atMs))
-      .filter(Boolean)
+    questions: ordered.map((assigned) => paperQuestion(test, attempt, assigned, atMs)).filter(Boolean)
   };
 }
 
@@ -290,6 +392,7 @@ export function responseDetails(test, registration) {
   if (!attempt) return [];
   const questions = new Map((test.questions || []).map((question) => [question.id, question]));
   const answers = new Map((attempt.answers || []).map((answer) => [answer.questionId, answer]));
+  const sectionNames = new Map(sectionsOf(test).map((section) => [section.id, section.name]));
   return [...(attempt.questions || [])]
     .sort((left, right) => left.questionIndex - right.questionIndex)
     .map((assigned) => {
@@ -302,10 +405,15 @@ export function responseDetails(test, registration) {
       return {
         questionId: question.id,
         questionNumber: assigned.questionIndex + 1,
+        // Its section's name (domain/sections.js), or null.
+        section: sectionNames.get(question.sectionId) ?? null,
         type: questionType(question),
         prompt: question.prompt,
         image: imageView(question.image),
-        selectedAnswer: manualGrading ? (answer.answerText || 'No answer') : optionText(question, answer.selectedOptions),
+        // A file-upload answer is its files, by name; the files themselves are on the marking view.
+        selectedAnswer: question.upload ? (answerFilesLine(answer) || 'No files')
+          : manualGrading ? (answer.answerText || 'No answer') : optionText(question, answer.selectedOptions),
+        files: question.upload ? (answer.files || []).map(answerFileView) : undefined,
         correctAnswer: manualGrading ? '' : optionText(question, question.correctOptions),
         answeredAt: iso(answer.answeredAt),
         answered: isAnswered(answer),
@@ -389,6 +497,8 @@ export function studentResponseData(test, registration) {
       exception: Boolean(registration.deviceOverride)
     } : null,
     answers,
+    // Each section's marks, and when it was entered and left (domain/sections.js).
+    sections: paperSections(test, attempt),
     summary: {
       total: answers.length,
       score: roundMarks(answers.reduce((total, answer) => total + (answer.marks || 0), 0)),
@@ -400,6 +510,16 @@ export function studentResponseData(test, registration) {
       ungraded: answers.filter((answer) => answer.manualGrading && answer.answered && answer.isCorrect === null).length
     }
   };
+}
+
+/** One paper's sections with their marks and times, for the teacher's views and the exports; [] without sections. */
+export function paperSections(test, attempt) {
+  const bank = new Map((test.questions || []).map((question) => [question.id, question]));
+  return sectionRecord(test, attempt, (questionId, answer) => ({
+    earned: earnedMarks(answer || {}),
+    max: questionMarks(test, bank.get(questionId)),
+    answered: isAnswered(answer)
+  })).map((section) => ({ ...section, score: roundMarks(section.score), totalMarks: roundMarks(section.totalMarks) }));
 }
 
 /** A paper's marks: earned, out of its full marks (domain/marks.js); its questions and how many were answered; and how many answers wait for a mark. */

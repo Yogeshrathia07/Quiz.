@@ -16,7 +16,8 @@ const REFRESH_MS = 45_000;
  * location. Where the answer is already known it does not wait for a tap:
  * allowed, the location is found straight away with nothing to answer;
  * blocked, or inside another app, the way out is on screen from the start.
- * Coming back from Settings looks again.
+ * Coming back from Settings looks again, and so does a question answered
+ * late - after the page had stopped waiting for it.
  *
  * `keepFresh` (waiting for a test to start): once allowed, the location is
  * found again every so often, quietly, so that whenever Begin is pressed a
@@ -71,7 +72,23 @@ export function useLocationCheck(enabled, { keepFresh = false } = {}) {
     look();
     const onVisible = () => { if (!document.hidden) look(); };
     document.addEventListener('visibilitychange', onVisible);
-    return () => { alive = false; document.removeEventListener('visibilitychange', onVisible); };
+    // Answered late - a question that was out of sight, or Allow chosen from
+    // the address bar's location icon - the browser says so here, and the
+    // location is found with nothing more to tap.
+    let status = null;
+    (async () => {
+      try {
+        const found = await navigator.permissions?.query?.({ name: 'geolocation' });
+        if (!found || !alive) return;
+        status = found;
+        status.addEventListener?.('change', look);
+      } catch { /* The browser will not say: coming back to the page, or Try again, looks again. */ }
+    })();
+    return () => {
+      alive = false;
+      document.removeEventListener('visibilitychange', onVisible);
+      status?.removeEventListener?.('change', look);
+    };
   }, [enabled, request]);
 
   useEffect(() => {

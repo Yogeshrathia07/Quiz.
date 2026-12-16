@@ -8,9 +8,9 @@ import { Download } from 'lucide-react';
  * Cancel and the action itself. Escape, a tap beside the card or Cancel close
  * it; a tap on the action goes ahead. `tone="danger"`: the action is red and
  * Cancel has the focus, so Enter never removes anything by accident;
- * otherwise the action has it.
+ * otherwise the action has it. `extra`: a field under the words (a reason).
  */
-export function ConfirmDialog({ title, children, confirmLabel = 'Download', icon: Icon = Download, tone = 'primary', onConfirm, onCancel }) {
+export function ConfirmDialog({ title, children, extra = null, confirmLabel = 'Download', cancelLabel = 'Cancel', icon: Icon = Download, tone = 'primary', onConfirm, onCancel }) {
   const id = useId();
   const action = useRef(null);
   const back = useRef(null);
@@ -37,8 +37,9 @@ export function ConfirmDialog({ title, children, confirmLabel = 'Download', icon
       <section className="confirm-card" role="alertdialog" aria-modal="true" aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`}>
         <h2 id={`${id}-title`}>{title}</h2>
         <p id={`${id}-text`}>{children}</p>
+        {extra}
         <div className="confirm-actions">
-          <button ref={back} className="button button-secondary" type="button" onClick={onCancel}>Cancel</button>
+          <button ref={back} className="button button-secondary" type="button" onClick={onCancel}>{cancelLabel}</button>
           <button ref={action} className={`button ${danger ? 'button-danger-solid' : 'button-primary'}`} type="button" onClick={onConfirm}>
             <Icon size={16} aria-hidden="true"/>{confirmLabel}
           </button>

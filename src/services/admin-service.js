@@ -1,10 +1,12 @@
 import { csvCell } from '../lib/csv.js';
+import { answerFileView } from '../domain/answer-files.js';
+import { removeAnswerFiles } from './answer-file-store.js';
 import { registrations as registrationsCollection, studentProfiles, tests } from '../db/index.js';
 import { config } from '../config.js';
 import { PublicTestError } from '../lib/errors.js';
 import { asInteger } from '../lib/crypto.js';
 import { dateMs, iso, now } from '../lib/time.js';
-import { locationTrailOf, publicTest, responseDetails, scoreSummary, studentResponseData, timeTakenSeconds } from '../domain/presenters.js';
+import { locationTrailOf, paperSections, publicTest, responseDetails, scoreSummary, studentResponseData, timeTakenSeconds } from '../domain/presenters.js';
 import { imageView } from '../domain/question-image.js';
 import { isGuestAccount } from '../auth/portal-auth.js';
 import { questionType } from '../domain/question-bank.js';
@@ -25,7 +27,7 @@ import {
   testDocByCode, updateAttemptWhere, updateRegistration, updateRegistrationFields, updateRegistrationsWhere, updateTest
 , GUEST_SEATS, STUDENT_SEATS
 } from '../data/test-repository.js';
-import { buildAttempt, finalizeAttempt, venueClosed } from './attempt-service.js';
+import { buildAttempt, finalizeAttempt, marksWithheld, venueClosed } from './attempt-service.js';
 import { activityLog } from '../domain/activity.js';
 import { beginTest, plannedEndsAt } from './test-lifecycle.js';
 import { dashboardAnswerFilter } from './dashboard-answer-filter.js';
@@ -75,15 +77,16 @@ export async function adminTests(req) {
   return docs.map((test) => {
     const registrations = students.filter((entry) => entry.testCode === test.code);
     const submitted = registrations.filter((entry) => entry.attempt?.status === 'submitted');
-    // Each paper's marks out of its own full marks (domain/marks.js).
-    const percents = submitted
+    // Each paper's marks out of its own full marks (domain/marks.js); a cancelled result counts for nothing.
+    const percents = submitted.filter((entry) => !marksWithheld(entry))
       .map((entry) => scoreSummary(entry, test))
       .filter((summary) => summary.total > 0)
       .map((summary) => (summary.score / summary.total) * 100);
     return {
       ...publicTest(test),
       registrationCount: registrations.length,
-      pendingCount: registrations.filter((entry) => entry.status === 'pending').length,
+      // Requests still to decide - none once the test has ended: nobody waiting can be let in then.
+      pendingCount: test.isClosed ? 0 : registrations.filter((entry) => entry.status === 'pending').length,
       startedCount: registrations.filter((entry) => entry.attempt).length,
       // Approved but never began: not started yet while it runs, missed once it has ended.
       notStartedCount: registrations.filter((entry) => entry.status === 'approved' && !entry.attempt).length,
@@ -130,6 +133,10 @@ export async function duplicateTest(req, code) {
     // A new test follows today's rule: no going back with a timer on each question
     // (an older original may have both - test-builder.js).
     strictPrevious: test.strictPrevious === true && !hasQuestionTimers(test),
+    // A section on the clock belonged to the original's sitting: the copy gives it as long, from when the student reaches it.
+    sections: (test.sections || []).map((section) => (section.timeMode === 'clock'
+      ? { ...section, timeMode: 'minutes', minutes: clockMinutes(section), startsAt: null, endsAt: null }
+      : section)),
     isStarted: false, startedAt: null, isClosed: false, closedAt: null, closedAutomatically: false,
     paperSlots: 0, resultsReleasedAt: null, releaseUnmarked: false, resultsFrozenAt: null, outages: [],
     createdAt, updatedAt: createdAt, archivedAt: null
@@ -138,6 +145,12 @@ export async function duplicateTest(req, code) {
   await invalidateTestCache(doc.code);
   return { test: publicTest(doc) };
 }
+
+/** A clock section's window in whole minutes (30 when it had no start of its own), for a copy that runs it as minutes. */
+const clockMinutes = (section) => {
+  const ms = section.startsAt ? new Date(section.endsAt).getTime() - new Date(section.startsAt).getTime() : NaN;
+  return Number.isFinite(ms) && ms > 0 ? Math.min(24 * 60, Math.max(1, Math.round(ms / 60_000))) : 30;
+};
 
 // Everything that belongs to the original's sitting rather than to the quiz itself.
 const DUPLICATE_SKIPS = new Set(['_id', 'registrations', 'outages']);
@@ -156,7 +169,7 @@ export async function archiveTest(req, code, raw = {}) {
 // each paper's large fields while they work.
 const DASHBOARD_REGISTRATION_PROJECTION = {
   _id: 0,
-  id: 1, fullName: 1, collegeEmail: 1, sapId: 1, accountType: 1, status: 1,
+  id: 1, fullName: 1, collegeEmail: 1, sapId: 1, accountType: 1, status: 1, rejectReason: 1,
   requestedAt: 1, decidedAt: 1, exitedAt: 1, deviceSwitches: 1, autoApproved: 1, waitingFirstAt: 1, waitingLastAt: 1,
   locationVerifiedAt: 1, locationDistanceMeters: 1, locationOverride: 1, locationProblem: 1,
   device: 1, deviceLog: 1, deviceOverride: 1,
@@ -166,7 +179,7 @@ const DASHBOARD_REGISTRATION_PROJECTION = {
   'attempt.questions.questionId': 1, 'attempt.locationChecks': 1,
   'attempt.fullscreenExitCount': 1, 'attempt.fullscreenTotalAbsenceMs': 1,
   'attempt.isLocked': 1, 'attempt.lockedAt': 1, 'attempt.lockReason': 1,
-  'attempt.pausedAt': 1, 'attempt.extraMs': 1, 'attempt.lastSeenAt': 1,
+  'attempt.pausedAt': 1, 'attempt.extraMs': 1, 'attempt.lastSeenAt': 1, 'attempt.sections.index': 1,
   'attempt.awaySince': 1, 'attempt.integrity': 1
 };
 
@@ -222,6 +235,8 @@ function dashboardRegistration(test, registration, manualQuestionIds) {
     status: registration.status,
     requestedAt: iso(registration.requestedAt),
     decidedAt: iso(registration.decidedAt),
+    // Why the teacher cancelled their result (rejected after handing in): the teacher's alone, never the student's.
+    rejectReason: registration.rejectReason || null,
     // Let in by the test's own switch rather than by the teacher (domain/admission.js).
     autoApproved: Boolean(registration.autoApproved),
     // First and last seen waiting on the test's page, before a paper.
@@ -241,6 +256,8 @@ function dashboardRegistration(test, registration, manualQuestionIds) {
     deadlineAt: attempt ? iso(test.endsAt ?? test.closesAt) : null,
     answeredCount: answers.filter((answer) => answer.answeredAt).length,
     totalQuestions: attempt?.questions?.length || 0,
+    // Sections one at a time: which one the paper is in (0-based; == the number of sections once all are done).
+    sectionIndex: test.sectionsInOrder === true && attempt?.status === 'in_progress' ? attempt.sections?.index ?? 0 : null,
     // Marks earned, out of the paper's full marks (domain/marks.js).
     score: attempt?.status === 'submitted' ? paperScore(attempt) : null,
     totalMarks: attempt ? paperMarks(test, attempt) : null,
@@ -664,6 +681,7 @@ export async function adminExportData(req, code) {
     prompt: question.prompt,
     options: question.options || [],
     manualGrading: Boolean(question.manualGrading),
+    upload: Boolean(question.upload),
     // What it is worth: the Marks sheet's "out of" row.
     maxMarks: questionMarks(test, question),
     // An older version kept for the papers that were given it.
@@ -693,7 +711,15 @@ export async function adminExportData(req, code) {
     .flatMap((registration) => locationTrailOf(registration).map((reading) => ({
       studentName: registration.fullName, email: registration.collegeEmail, sapId: registration.sapId, ...reading
     }))) : [];
-  return { ...dashboard, responses, integrityLog, activity, locations, questionBank };
+  // Sections (domain/sections.js): each student's marks in each, and when they entered and left it.
+  const sectionRows = (test.sections || []).length ? (test.registrations || [])
+    .filter((registration) => registration.attempt)
+    .slice()
+    .sort((a, b) => String(a.fullName).localeCompare(String(b.fullName)))
+    .flatMap((registration) => paperSections(test, registration.attempt).map((section) => ({
+      studentName: registration.fullName, email: registration.collegeEmail, sapId: registration.sapId, attemptStatus: registration.attempt.status, ...section
+    }))) : [];
+  return { ...dashboard, responses, integrityLog, activity, locations, questionBank, sectionRows };
 }
 
 export function csvForAdmin(dashboard) {
@@ -788,30 +814,38 @@ function analysisOf(test, registration) {
     activity: activityLog(test, registration),
     location: attempt?.locationChecks || null,
     locationTrail: locationTrailOf(registration),
+    // Sections (domain/sections.js): marks in each, and when it was entered and left.
+    sections: attempt ? paperSections(test, attempt) : [],
     answers: responseDetails(test, registration)
   };
 }
 
 /* ------------------------------------------------------- registration review */
 
+/** The teacher's note on a cancelled result: one line of plain text, at most 200 characters. */
+export const REJECT_REASON_LIMIT = 200;
+export const rejectReasonOf = (raw) => String(raw ?? '').replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, REJECT_REASON_LIMIT);
+
+/**
+ * Approves or rejects one registration. Rejected after handing in, it cancels
+ * their result (attempt-service marksWithheld), with the teacher's reason if
+ * they gave one (`options.reason`) - kept for the teacher only. Approving
+ * again restores the result and clears the reason.
+ */
 export async function decideRegistration(req, code, registrationId, decision, options = {}) {
   const { test, registration } = await requireOwnedRegistration(req, code, registrationId);
   if (!['approve', 'reject'].includes(decision)) throw new PublicTestError(400, 'Invalid registration action.');
-  const decidedAt = now();
-  // The teacher's own decision: never "approved automatically", whatever came before.
-  await updateRegistrationFields(test.code, registrationId, {
+  const decided = {
     status: decision === 'approve' ? 'approved' : 'rejected',
-    decidedAt,
-    autoApproved: false
-  });
+    decidedAt: now(),
+    // The teacher's own decision: never "approved automatically", whatever came before.
+    autoApproved: false,
+    rejectReason: decision === 'reject' ? rejectReasonOf(options.reason) || null : null
+  };
+  await updateRegistrationFields(test.code, registrationId, decided);
   if (options.compact) {
     return compactAction(test, {
-      registration: dashboardRegistration(test, {
-        ...registration,
-        status: decision === 'approve' ? 'approved' : 'rejected',
-        decidedAt,
-        autoApproved: false
-      }, dashboardManualQuestionIds(test))
+      registration: dashboardRegistration(test, { ...registration, ...decided }, dashboardManualQuestionIds(test))
     });
   }
   return adminDashboard(req, code);
@@ -830,7 +864,7 @@ export async function bulkDecision(req, code, decision, raw = {}, options = {}) 
   const filter = chosen
     ? { id: { $in: [...chosen] }, status: { $ne: status } }
     : { status: 'pending' };
-  const changed = await updateRegistrationsWhere(test.code, filter, { $set: { status, decidedAt: now(), autoApproved: false } });
+  const changed = await updateRegistrationsWhere(test.code, filter, { $set: { status, decidedAt: now(), autoApproved: false, rejectReason: null } });
   return actionResult(req, code, test, options.compact, { affectedCount: changed.modifiedCount });
 }
 
@@ -899,6 +933,8 @@ export async function manualReview(req, code, registrationId) {
       questionNumber: ((attempt.questions || []).find((entry) => entry.questionId === answer.questionId)?.questionIndex ?? 0) + 1,
       prompt: manualQuestions.get(answer.questionId).prompt,
       answerText: answer.answerText || '',
+      // A file-upload question: its files, each opened from the marking view (domain/answer-files.js).
+      files: manualQuestions.get(answer.questionId).upload ? (answer.files || []).map(answerFileView) : undefined,
       marks: earnedMarks(answer),
       maxMarks: questionMarks(test, manualQuestions.get(answer.questionId)),
       isCorrect: answer.isCorrect === null ? null : Boolean(answer.isCorrect)
@@ -992,6 +1028,7 @@ function reviewPaper(test, registration) {
           position: assigned.questionIndex + 1,
           selectedOptions: (answer.selectedOptions || []).map(String),
           answerText: answer.answerText || '',
+          files: question.upload ? (answer.files || []).map(answerFileView) : undefined,
           answered: Boolean(answer.answeredAt),
           answeredAt: iso(answer.answeredAt),
           marks: earnedMarks(answer),
@@ -1029,6 +1066,8 @@ export async function reviewData(req, code) {
         options: question.options || [],
         correctOptions: (question.correctOptions || []).map(String),
         manualGrading: Boolean(question.manualGrading),
+        // Answered with files: the review shows them in place of written text.
+        upload: Boolean(question.upload),
         maxMarks: questionMarks(test, question),
         retired: Boolean(question.retired)
       })),
@@ -1254,6 +1293,8 @@ async function rebuildAttempt(test, registration) {
     { type: 'attempt_restarted', createdAt: attempt.startedAt, durationMs: null, detail: null }
   ].slice(-MAX_EVENTS);
   await updateRegistrationFields(test.code, registration.id, { attempt });
+  // Files added to its file-upload questions went with the old paper.
+  await removeAnswerFiles({ testCode: test.code, attemptId: registration.attempt.id, before: attempt.startedAt });
 }
 
 /** A restarted paper on a closed test could never be sat or submitted. */
@@ -1570,6 +1611,8 @@ async function clearTestRun(test) {
   await updateRegistrationsWhere(test.code, {}, {
     $set: { attempt: null, paperSlot: null }, $unset: { preparedPaper: '', preparedBasis: '', waitingFirstAt: '', waitingLastAt: '', locationEntries: '' }
   });
+  // And every file added to a file-upload question on them.
+  await removeAnswerFiles({ testCode: test.code });
 }
 
 /**
@@ -1651,5 +1694,6 @@ export async function deleteTest(req, code) {
   await tests().deleteOne({ code: test.code });
   await invalidateTestCache(test.code);
   await deleteRegistrationsOf(test.code);
+  await removeAnswerFiles({ testCode: test.code });
   return { deletedCode: test.code };
 }

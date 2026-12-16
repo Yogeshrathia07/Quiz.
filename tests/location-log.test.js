@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ENTRY_LOG_MAX, entryRecord, flagReadings, locationHistory, locationLogEntries } from '../src/domain/location-log.js';
+import { ENTRY_LOG_MAX, entryRecord, flagReadings, locationHistory, locationLogEntries, readingDetail, readingHeading } from '../src/domain/location-log.js';
 
 const at = (minute, second = 0) => new Date(Date.UTC(2026, 9, 5, 4, minute, second));
 const reading = (minute, extra = {}) => ({
@@ -25,6 +25,13 @@ test('a try with no location keeps why, and nothing made up for the position', (
   assert.equal(entryRecord({ at: at(0), result: 'hacked' }).result, 'unknown');
   assert.equal(entryRecord({ at: at(0), result: 'outside', raw: { latitude: 91, longitude: 10 } }).latitude, null);
   assert.ok(ENTRY_LOG_MAX >= 10, 'enough tries kept to see someone trying from home, then from the hall');
+});
+
+test('a location question left unanswered at Begin is kept as that, not as "took too long"', () => {
+  assert.equal(entryRecord({ at: at(0), result: 'unanswered' }).result, 'unanswered');
+  const line = { source: 'begin', result: 'unanswered', latitude: null, longitude: null };
+  assert.equal(readingHeading(line), 'Refused at Begin: no location');
+  assert.equal(readingDetail(line), 'the location question was not answered');
 });
 
 test('a 0 m accuracy is flagged: no phone reports it, a faked location may', () => {

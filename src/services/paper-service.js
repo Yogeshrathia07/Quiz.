@@ -46,13 +46,17 @@ const toStored = (built, id) => ({
   timeSeconds: built.timeSeconds ?? null,
   // Its own marks; null follows its type's (domain/marks.js).
   marks: built.marks ?? null,
-  image: built.image ?? null
+  image: built.image ?? null,
+  // Answered with files (domain/answer-files.js); null for every other question.
+  upload: built.upload ?? null,
+  // Its section (domain/sections.js); null on a test without sections.
+  sectionId: built.sectionId ?? null
 });
 
 // Marks are not part of what makes a question a different version: a change
 // to what it is worth re-marks every paper that has it (see saveTestPaper).
-const sameQuestion = (a, b) => JSON.stringify([a.prompt, a.type, a.options, a.correctOptions, Boolean(a.manualGrading), a.timeSeconds ?? null, a.image?.id ?? null])
-  === JSON.stringify([b.prompt, b.type, b.options, b.correctOptions, Boolean(b.manualGrading), b.timeSeconds ?? null, b.image?.id ?? null]);
+const sameQuestion = (a, b) => JSON.stringify([a.prompt, a.type, a.options, a.correctOptions, Boolean(a.manualGrading), a.timeSeconds ?? null, a.image?.id ?? null, a.upload ?? null])
+  === JSON.stringify([b.prompt, b.type, b.options, b.correctOptions, Boolean(b.manualGrading), b.timeSeconds ?? null, b.image?.id ?? null, b.upload ?? null]);
 
 const papersOf = (test) => (test.registrations || []).filter((registration) => registration.attempt);
 
@@ -69,12 +73,15 @@ export async function testForEditing(req, code) {
     questions: activeQuestions(test).map((question) => ({
       id: question.id,
       prompt: question.prompt,
+      // A file-upload question is a short answer with `upload` rules here, as the editor keeps it (it counts as one in the mix).
       type: questionType(question),
+      upload: question.upload ?? null,
       options: question.options || [],
       correctOptions: (question.correctOptions || []).map(String),
       timeSeconds: question.timeSeconds ?? null,
       marks: question.marks ?? null,
       image: question.image ? { ...question.image, url: imageView(question.image).url } : null,
+      sectionId: question.sectionId ?? null,
       onPapers: onPapers.get(question.id) || 0
     })),
     papers: { started: papers.length, submitted: papers.filter(({ attempt }) => attempt.status === 'submitted').length }
@@ -87,7 +94,7 @@ export async function testForEditing(req, code) {
  * question changes in place ('everyone') or is replaced by a new version
  * while the old one is kept for the papers that have it ('new').
  */
-function planBank(stored, rawQuestions, built, mode, usedIds) {
+function planBank(stored, rawQuestions, built, mode, usedIds, { keepSections = false } = {}) {
   const byId = new Map(stored.map((question) => [question.id, question]));
   let nextId = Math.max(0, ...stored.map((question) => question.id)) + 1;
   const active = [];
@@ -106,9 +113,11 @@ function planBank(stored, rawQuestions, built, mode, usedIds) {
       return;
     }
     kept.add(wanted);
-    const after = toStored(question, wanted);
+    // Once the test is under way a question stays in the section it was in:
+    // papers already out were drawn by section.
+    const after = toStored(keepSections ? { ...question, sectionId: before.sectionId ?? null } : question, wanted);
     // The same question, perhaps worth something else now: it keeps its place, with its new marks.
-    if (sameQuestion(before, after)) { active.push({ ...before, marks: after.marks }); return; }
+    if (sameQuestion(before, after)) { active.push({ ...before, marks: after.marks, sectionId: after.sectionId }); return; }
     edited += 1;
     if (mode === 'new' && usedIds.has(wanted)) {
       // Papers that have it keep this version; new papers get the edit.
@@ -236,6 +245,7 @@ export async function saveTestPaper(req, code, raw = {}) {
   // it is. The end time has its own control (Extend time).
   const started = Boolean(test.isStarted || test.isClosed);
   const pick = (field, fallback) => (started || raw[field] === undefined ? fallback : raw[field]);
+  const storedSections = new Map((test.questions || []).filter((question) => !question.retired).map((question) => [question.id, question.sectionId ?? null]));
   const source = {
     title: raw.title ?? test.title,
     instructions: raw.instructions ?? test.instructions,
@@ -271,15 +281,23 @@ export async function saveTestPaper(req, code, raw = {}) {
     locationLongitude: raw.locationLongitude ?? test.locationLongitude,
     resultReleaseMode: raw.resultReleaseMode ?? test.resultReleaseMode,
     questionMix: raw.questionMix ?? test.questionMix,
+    // Sections, like how questions are picked, are fixed once the test is under way.
+    sections: pick('sections', test.sections || []),
+    sectionsInOrder: pick('sectionsInOrder', test.sectionsInOrder === true),
+    sectionFlow: pick('sectionFlow', test.sectionFlow || 'free'),
     questions: raw.questions.map((question) => ({
       prompt: question?.prompt, type: question?.type, options: question?.options, correctOptions: question?.correctOptions,
-      timeSeconds: question?.timeSeconds, marks: question?.marks, image: question?.image
+      timeSeconds: question?.timeSeconds, marks: question?.marks, image: question?.image,
+      // A file-upload question's rules: without them it would be saved as a plain short answer.
+      upload: question?.upload,
+      // Once under way, a question students may have stays in its section: papers were drawn by section.
+      sectionId: started && storedSections.has(Number(question?.id)) ? storedSections.get(Number(question?.id)) : question?.sectionId
     }))
   };
   const navigation = navigationProblem(test, { previous: raw.strictPrevious });
   if (navigation) throw new PublicTestError(409, navigation);
   // Going back already on in a running test stays on, whatever the paper's timers.
-  const input = buildTest(source, { keepPrevious: started && test.strictPrevious === true });
+  const input = buildTest(source, { keepPrevious: started && test.strictPrevious === true, checkSectionEnds: !started });
   if (!started) refusePastTimes(input, raw);
   await requireImages(input.questions);
   // Changed while papers are open, and felt on them at once: how students move between questions.
@@ -293,7 +311,7 @@ export async function saveTestPaper(req, code, raw = {}) {
     const papers = papersOf(fresh);
     const usedIds = new Set(papers.flatMap(({ attempt }) => (attempt.questions || []).map((assigned) => assigned.questionId)));
     const mode = papers.length ? raw.applyTo : 'everyone';
-    const plan = planBank(fresh.questions || [], raw.questions, input.questions, mode, usedIds);
+    const plan = planBank(fresh.questions || [], raw.questions, input.questions, mode, usedIds, { keepSections: started });
     const nextTest = { ...fresh, typeMarks: input.typeMarks, questions: plan.questions };
     // What each question on a paper was worth, and is worth now - its own
     // marks or its type's. A change re-marks every paper that has it, whichever
@@ -347,7 +365,8 @@ export async function saveTestPaper(req, code, raw = {}) {
         startMode: input.startMode, opensAt: input.opensAt, endMode: input.endMode, untimed: input.untimed,
         endsAt: input.endsAt, durationMinutes: input.durationMinutes, windowSeconds: input.windowSeconds,
         shuffleQuestions: input.shuffleQuestions,
-        strictTiming: input.strictTiming, questionDraw: input.questionDraw
+        strictTiming: input.strictTiming, questionDraw: input.questionDraw,
+        sections: input.sections, sectionsInOrder: input.sectionsInOrder, sectionFlow: input.sectionFlow
       });
     }
     await tests().updateOne({ code: test.code }, { $set: set });

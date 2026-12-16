@@ -205,10 +205,15 @@ const statusFill = (response) => {
   return response.isCorrect ? FILL.correct : FILL.wrong;
 };
 
-/** Standard competition ranking (1, 2, 2, 4) over submitted scores, best first. */
+/** Handed in, then the result cancelled by the teacher: its row stays, out of every figure and rank. */
+const cancelledResult = (entry) => entry.status === 'rejected' && entry.attemptStatus === 'submitted';
+/** Whose marks count: a handed-in paper whose result stands. */
+const counted = (entry) => entry.attemptStatus === 'submitted' && !cancelledResult(entry);
+
+/** Standard competition ranking (1, 2, 2, 4) over the counted scores, best first. */
 function ranks(registrations) {
   // Sorted once, highest first: a score's rank is one more than how many beat it.
-  const scores = registrations.filter((entry) => entry.attemptStatus === 'submitted').map((entry) => Number(entry.score) || 0).sort((a, b) => b - a);
+  const scores = registrations.filter(counted).map((entry) => Number(entry.score) || 0).sort((a, b) => b - a);
   const beaten = (score) => {
     let low = 0;
     let high = scores.length;
@@ -227,13 +232,15 @@ function overviewSheet(workbook, dashboard) {
   const { test, registrations } = dashboard;
   const sheet = sheetTitle(workbook, 'Overview', `${test.title} — overview`, test);
   const submitted = registrations.filter((entry) => entry.attemptStatus === 'submitted');
-  const scores = submitted.map((entry) => Number(entry.score) || 0).sort((a, b) => a - b);
+  // The figures below are of the results that stand: a cancelled one is listed, never counted.
+  const standing = registrations.filter(counted);
+  const scores = standing.map((entry) => Number(entry.score) || 0).sort((a, b) => a - b);
   const questionsPerPaper = Math.max(0, ...submitted.map((entry) => entry.totalQuestions || 0));
   // Full marks per paper (domain/marks.js): the most any paper is worth.
   const outOf = Math.max(0, ...submitted.map((entry) => entry.totalMarks || 0));
   const average = scores.length ? scores.reduce((total, value) => total + value, 0) / scores.length : null;
   const median = scores.length ? (scores[Math.floor((scores.length - 1) / 2)] + scores[Math.ceil((scores.length - 1) / 2)]) / 2 : null;
-  const times = submitted.map((entry) => minutesBetween(entry.startedAt, entry.submittedAt)).filter((value) => value !== '');
+  const times = standing.map((entry) => minutesBetween(entry.startedAt, entry.submittedAt)).filter((value) => value !== '');
   const leftOnce = registrations.filter((entry) => entry.integrity?.leaveCount > 0).length;
   const round = (value) => (value === null ? '—' : Math.round(value * 100) / 100);
 
@@ -242,6 +249,7 @@ function overviewSheet(workbook, dashboard) {
     ['Approved', registrations.filter((entry) => entry.status === 'approved').length],
     ['Started the test', registrations.filter((entry) => entry.attemptStatus).length],
     ['Submitted', submitted.length],
+    ['Results cancelled (not in the figures below)', submitted.length - standing.length],
     ['Still in progress', registrations.filter((entry) => entry.attemptStatus === 'in_progress').length],
     ['Questions per paper', questionsPerPaper || '—'],
     ['Full marks per paper', outOf || '—'],
@@ -276,7 +284,7 @@ async function resultsSheet(workbook, dashboard) {
     registration.name,
     registration.email,
     registration.sapId,
-    registration.status,
+    cancelledResult(registration) ? `result cancelled${registration.rejectReason ? `: ${registration.rejectReason}` : ''}` : registration.status,
     asDate(registration.requestedAt),
     registration.attemptStatus || '',
     asDate(registration.startedAt),
@@ -292,7 +300,7 @@ async function resultsSheet(workbook, dashboard) {
     registration.totalMarks ?? '',
     registration.score === null || registration.score === undefined ? '' : percent(registration.score, registration.totalMarks),
     minutesBetween(registration.startedAt, registration.submittedAt),
-    registration.attemptStatus === 'submitted' ? rankOf(registration.score) : ''
+    counted(registration) ? rankOf(registration.score) : ''
   ];
   const headerRow = sheet.getRow(4);
   headerRow.values = headers;
@@ -465,6 +473,46 @@ async function responsesSheet(workbook, dashboard) {
   sheet.commit?.();
 }
 
+/** How a section ended for a student, in words (domain/sections.js sectionRecord). */
+const SECTION_ENDINGS = {
+  student: 'Moved on', time: 'Time ran out', missed: 'Missed (its time was over)', submitted: 'Handed in from here',
+  open: 'Being written', waiting: 'Waiting for it to open'
+};
+
+/** Sections: each student's marks in each section, and when they entered and left it. Only for a test with sections. */
+async function sectionsSheet(workbook, dashboard) {
+  const { test } = dashboard;
+  const sheet = sheetTitle(workbook, 'Sections', `${test.title} — marks and times by section`, test);
+  columns(sheet, [26, 32, 14, 22, 11, 11, 13, 10, 10, 20, 20, 12, 24], { 10: 'yyyy-mm-dd hh:mm:ss', 11: 'yyyy-mm-dd hh:mm:ss' });
+  const rows = dashboard.sectionRows || [];
+  const headerRow = sheet.getRow(4);
+  headerRow.values = ['Name', 'College email', 'SAP ID', 'Section', 'Questions', 'Answered', 'Answer any', 'Marks', 'Out of', 'Entered', 'Left', 'Minutes', 'How it ended'];
+  styleHeader(headerRow);
+  if (!rows.length) emptyNote(sheet, 'No student has begun this test yet.');
+  for (const [index, entry] of rows.entries()) {
+    const row = sheet.addRow([
+      entry.studentName,
+      entry.email,
+      entry.sapId,
+      entry.name,
+      entry.questions,
+      entry.answered,
+      entry.answerLimit ?? '',
+      // Still being marked: left blank rather than shown as a score it is not.
+      entry.ungraded ? '' : entry.score,
+      entry.totalMarks,
+      asDate(entry.enteredAt),
+      asDate(entry.finishedAt),
+      minutesBetween(entry.enteredAt, entry.finishedAt),
+      SECTION_ENDINGS[entry.how] || (entry.how ? entry.how : 'Not reached')
+    ]);
+    if (entry.how === 'time' || entry.how === 'missed') paint(row.getCell(13), FILL.wrong);
+    styleDataRow(row, index % 2 === 1, true);
+    await done(row, index);
+  }
+  sheet.commit?.();
+}
+
 /** Every departure, return, flag and lock, in order - the evidence behind the counts. */
 async function integrityLogSheet(workbook, dashboard) {
   const { test } = dashboard;
@@ -601,7 +649,7 @@ async function marksSheet(workbook, dashboard) {
 
   const headerRow = sheet.getRow(4);
   headerRow.values = ['Student', 'SAP ID', 'College email', 'Total', 'Out of', ...bank.map((question) => (
-    `Q${question.number} · ${question.manualGrading ? 'short answer' : question.type.toUpperCase()} · out of ${question.maxMarks}${question.retired ? ' (old version)' : ''}`
+    `Q${question.number} · ${question.upload ? 'file upload' : question.manualGrading ? 'short answer' : question.type.toUpperCase()} · out of ${question.maxMarks}${question.retired ? ' (old version)' : ''}`
   )), 'Registration'];
   styleHeader(headerRow);
   headerRow.height = 44;
@@ -686,6 +734,7 @@ export async function buildTestSpreadsheet(dashboard) {
   await answerGridSheet(workbook, dashboard);
   questionAnalysisSheet(workbook, dashboard);
   await responsesSheet(workbook, dashboard);
+  if (dashboard.test?.sections?.length) await sectionsSheet(workbook, dashboard);
   await integrityLogSheet(workbook, dashboard);
   await activitySheet(workbook, dashboard);
   if (dashboard.test?.locationRequired || dashboard.locations?.length) await locationsSheet(workbook, dashboard);

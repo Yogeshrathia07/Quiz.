@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ClipboardPaste, Copy, Download, Eraser, FileUp, Plus } from 'lucide-react';
+import { ArrowLeft, ClipboardPaste, Copy, Download, Eraser, FileUp, Plus, Trash2 } from 'lucide-react';
 import { api, post } from '../../lib/api.js';
 import { dropCached } from '../../lib/cache.js';
 import { firstInvalidField } from '../../lib/form-validation.js';
@@ -7,11 +7,12 @@ import { copyText, durationLabel, localDateTime, shortDateTime } from '../../lib
 import { ActionMenu } from '../../components/ActionMenu.jsx';
 import { ApplyChoiceModal } from './ApplyChoiceModal.jsx';
 import {
-  DEFAULT_TYPE_MARKS, DEFAULT_TYPE_SECONDS, clampMix, estimateSeconds, followTypeDefault, mixTotal, mixWithAdded, newQuestion, poolCounts,
+  DEFAULT_TYPE_MARKS, DEFAULT_TYPE_SECONDS, clampMix, estimateSeconds, followTypeDefault, mixTotal, mixWithAdded, newQuestion, poolCounts, withRowKeys,
   sameForEveryType, strictEstimateSeconds, timerCoverage, hasQuestionTimers, NO_TYPE_SECONDS
 } from '../../lib/quiz.js';
 import { QuestionMarksFields } from '../../components/QuestionMarksFields.jsx';
 import { QuestionFlowFields } from '../../components/QuestionFlowFields.jsx';
+import { SectionFlowFields } from './SectionFlowFields.jsx';
 import { QuestionDrawField } from '../../components/QuestionDrawField.jsx';
 import { QuestionMixPicker } from '../../components/QuestionMixPicker.jsx';
 import { TestWindowFields, estimateMinutes, scheduleProblem, scheduleSummary, suggestedEndsAt } from '../../components/TestWindowFields.jsx';
@@ -25,6 +26,10 @@ import { PasteJsonModal } from './PasteJsonModal.jsx';
 import { CreatorGlance, CreatorPanel, CreatorSection, CreatorToggles } from './CreatorPanel.jsx';
 import { QuestionTable } from './QuestionTable.jsx';
 import { useCreatorDraft } from './useCreatorDraft.js';
+import {
+  clampSections, emptySections, orderBySections, sectionPool, sectionTimeProblems, sectionsFromTest, sectionsMix, sectionsPayload, sectionsProblem, sectionsSeconds,
+  sectionsSummary, withHeadingMoved, withSectionAdded, withSectionMovedTo, withSectionRemoved, withoutEmptySections
+} from '../../lib/sections.js';
 
 export function initialDetails() {
   return {
@@ -62,7 +67,12 @@ export function initialDetails() {
     locationRadiusMeters: 250,
     locationLatitude: '',
     locationLongitude: '',
-    resultReleaseMode: 'instant'
+    resultReleaseMode: 'instant',
+    // Sections (lib/sections.js): none, one paper as always.
+    sections: [],
+    sectionsInOrder: false,
+    // Inside each section, sat one at a time: 'free' (go back allowed) or 'forward'.
+    sectionFlow: 'free'
   };
 }
 
@@ -123,7 +133,10 @@ function detailsFromTest(test) {
     locationRadiusMeters: test.locationRadiusMeters || 250,
     locationLatitude: test.locationLatitude ?? '',
     locationLongitude: test.locationLongitude ?? '',
-    resultReleaseMode: test.resultReleaseMode
+    resultReleaseMode: test.resultReleaseMode,
+    sections: sectionsFromTest(test),
+    sectionsInOrder: test.sectionsInOrder === true,
+    sectionFlow: test.sectionFlow === 'forward' ? 'forward' : 'free'
   };
 }
 
@@ -201,6 +214,13 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
 
   const pool = useMemo(() => poolCounts(questions), [questions]);
   useEffect(() => { setMix((current) => clampMix(current, poolCounts(questions))); }, [questions]);
+  // Sections: each one's counts kept within its own questions (a question moved, changed or removed).
+  const sectioned = (details.sections || []).length > 0;
+  useEffect(() => {
+    setDetails((current) => ((current.sections || []).length ? { ...current, sections: clampSections(current.sections, questions) } : current));
+  }, [questions]);
+  // What each student gets: the sections' counts added up, or the one mix.
+  const paperMix = useMemo(() => (sectioned ? sectionsMix(details.sections) : mix), [sectioned, details.sections, mix]);
 
   // A question's time is the test's, set in Question settings: its own time
   // (from an older test) counts only once the test has started, when the
@@ -211,7 +231,14 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
   const timed = details.strictTiming && details.questionTimers;
   const timedSeconds = useMemo(() => (timed ? strictEstimateSeconds(timedQuestions, mix, details.typeSeconds) : 0),
     [timed, details.typeSeconds, timedQuestions, mix]);
-  const estimatedSeconds = timedSeconds || estimateSeconds(mix);
+  const estimatedSeconds = sectioned ? sectionsSeconds(details.sections, details.sectionsInOrder === true) : timedSeconds || estimateSeconds(mix);
+  // Clock sections whose times clash (lib/sections.js): shown under their times, and stopping Create. The test's own end,
+  // where it is known: a set time, or a set start and its duration.
+  const testEndMs = details.endMode === 'at' ? new Date(details.endsAt).getTime()
+    : details.endMode === 'duration' && details.startMode === 'scheduled' ? new Date(details.opensAt).getTime() + (Number(details.durationMinutes) || 0) * 60_000 : null;
+  const sectionTimeOptions = { testEndMs: Number.isFinite(testEndMs) ? testEndMs : null, checkPast: !started };
+  const timeProblems = useMemo(() => (sectioned ? sectionTimeProblems(details.sections, details.sectionsInOrder === true, sectionTimeOptions) : new Map()),
+    [sectioned, details.sections, details.sectionsInOrder, testEndMs, started]); // eslint-disable-line react-hooks/exhaustive-deps
   const timers = useMemo(() => (timed ? timerCoverage(timedQuestions, mix, details.typeSeconds) : 'none'),
     [timed, details.typeSeconds, timedQuestions, mix]);
 
@@ -263,7 +290,8 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
       .then((data) => {
         const loaded = detailsFromTest(data.test);
         setDetails({ ...loaded, questionTimers: hasQuestionTimers(data.test.typeSeconds, data.questions), timeEach: sameForEveryType(loaded.typeSeconds) ? 'same' : 'type' });
-        setQuestions(data.questions);
+        // Each with a row key, and under its section's heading in the list.
+        setQuestions(withRowKeys(orderBySections(data.questions, loaded.sections || [])));
         setMix(data.test.questionMix || { mcq: data.questions.length, msq: 0, short: 0 });
         setEndTimeTouched(true);
         setEditing(data);
@@ -323,21 +351,75 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
 
   // A question that changes type, or a new one, counts towards its type's
   // questions per student (mixWithAdded); the type it left is trimmed by clampMix above.
+  // With sections, the count that grows is the section's (moved into it, or changed to a type in it).
+  const growSection = (sectionId, type) => setDetails((current) => ({
+    ...current,
+    sections: (current.sections || []).map((section) => (section.id === sectionId
+      ? { ...section, mix: mixWithAdded(section.mix, sectionPool(questions, sectionId), type) }
+      : section))
+  }));
   const updateQuestion = (index, value) => {
     const before = questions[index];
-    if (before && value.type !== before.type) setMix((current) => mixWithAdded(current, pool, value.type));
+    if (sectioned) {
+      if (before && (value.type !== before.type || value.sectionId !== before.sectionId)) growSection(value.sectionId, value.type);
+      // Moved to another section: it goes under that section's heading, and its editor stays open there.
+      if (before && value.sectionId !== before.sectionId) {
+        const moved = orderBySections(questions.map((question, i) => (i === index ? value : question)), details.sections);
+        setQuestions(moved);
+        setOpenQuestion(moved.indexOf(value));
+        return;
+      }
+    } else if (before && value.type !== before.type) setMix((current) => mixWithAdded(current, pool, value.type));
     setQuestions((current) => current.map((question, i) => (i === index ? value : question)));
   };
   const removeQuestion = (index) => {
     setQuestions((current) => current.filter((_question, i) => i !== index));
     setOpenQuestion(null);
   };
-  const addQuestion = () => {
+  // With sections, a new question goes into `sectionId` - else the open question's section, or the last one.
+  const addQuestion = (sectionId = null) => {
     const added = newQuestion();
-    setMix((current) => mixWithAdded(current, pool, added.type));
-    setQuestions((current) => [...current, added]);
-    setOpenPanel('questions');
-    setOpenQuestion(questions.length);
+    let next = [...questions, added];
+    if (sectioned) {
+      added.sectionId = sectionId ?? questions[openQuestion]?.sectionId ?? details.sections.at(-1).id;
+      growSection(added.sectionId, added.type);
+      // At the end of its own section, numbered in its place down the list.
+      next = orderBySections(next, details.sections);
+    } else setMix((current) => mixWithAdded(current, pool, added.type));
+    setQuestions(next);
+    showPart('questions');
+    setOpenQuestion(next.indexOf(added));
+  };
+  // The question list's section controls (QuestionTable): add, remove, a heading moved one question, a
+  // whole section moved, settings, One section at a time.
+  const changeSections = (change) => {
+    const current = details.sections || [];
+    let result = null;
+    if (change.add) result = withSectionAdded(current, questions);
+    else if (change.remove !== undefined) result = withSectionRemoved(current, questions, change.remove);
+    else if (change.heading) result = withHeadingMoved(current, questions, change.heading.index, change.heading.step);
+    else if (change.moveTo) result = withSectionMovedTo(current, questions, change.moveTo.from, change.moveTo.to);
+    else {
+      changeDetails(change);
+      return;
+    }
+    // Refused (it would leave a section with no question): nothing changes.
+    if (!result) return;
+    // The question being edited stays open wherever it now is; a new section's first question opens to be written.
+    const openKey = result.added?.key ?? questions[openQuestion]?.key;
+    const reopened = openKey ? result.questions.findIndex((question) => question.key === openKey) : -1;
+    setOpenQuestion(reopened === -1 ? null : reopened);
+    setQuestions(result.questions);
+    // Back to one paper: the sections' counts become the test's.
+    if (result.mix) setMix(result.mix);
+    changeDetails({
+      sections: result.sections,
+      ...(result.sections.length ? {} : { sectionsInOrder: false }),
+      // Sections take the place of per-question timers.
+      ...(change.add && !current.length ? { strictTiming: false, questionTimers: false, strictPrevious: false } : {})
+    });
+    if (change.remove !== undefined && result.moved) showToast(`${current[change.remove]?.name || 'The section'} was removed. Its ${plural(result.moved, 'question')} moved to ${result.home.name}.`, 'info');
+    else if (change.remove !== undefined && !result.sections.length) showToast('Sections removed. The questions are one paper again.', 'info');
   };
 
   // A quiz from JSON - a file's text, or pasted. Null once it is in, else what was wrong.
@@ -349,7 +431,7 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
       catch (error) { throw new Error(`That is not valid JSON (${error.message}).`); }
       const imported = normalizeImport(parsed, initialDetails());
       const importedPool = poolCounts(imported.questions);
-      setQuestions(imported.questions);
+      setQuestions(withRowKeys(imported.questions));
       setDetails({
         ...imported.details,
         questionTimers: hasQuestionTimers(imported.details.typeSeconds, imported.questions),
@@ -374,6 +456,19 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
   const jsonFile = useRef(null);
   const [pastingJson, setPastingJson] = useState(false);
 
+  // The empty sections Create found (their names), while it asks; then Create again without them.
+  const [emptyToDrop, setEmptyToDrop] = useState(null);
+  const submitAgain = useRef(false);
+  useEffect(() => {
+    if (!submitAgain.current) return;
+    submitAgain.current = false;
+    panels.current?.requestSubmit();
+  }, [details.sections]);
+  const dropEmptyAndGo = () => {
+    setEmptyToDrop(null);
+    submitAgain.current = true;
+    changeDetails({ sections: withoutEmptySections(details.sections || [], questions) });
+  };
   const create = async (event) => {
     event.preventDefault();
     // Closed panels remain mounted. Reveal the first invalid field before
@@ -385,7 +480,12 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
       showPart(panel);
       showToast(message);
     };
-    if (!mixTotal(mix)) return stop('Choose at least one question per student.', 'settings');
+    // Sections left empty: asked whether to remove them (and carry on), or go back to them.
+    const empty = sectioned ? emptySections(details.sections, questions) : [];
+    if (empty.length) { setEmptyToDrop(empty.map((section, position) => String(section.name || '').trim() || `Section ${position + 1}`)); return; }
+    const sectionIssue = sectioned ? sectionsProblem(details.sections, questions, details.sectionsInOrder === true, sectionTimeOptions) : null;
+    if (sectionIssue) return stop(sectionIssue, 'questions');
+    if (!mixTotal(paperMix)) return stop('Choose at least one question per student.', sectioned ? 'questions' : 'settings');
     const problem = started ? null : scheduleProblem(details);
     if (problem) return stop(problem, 'schedule');
     if (details.locationRequired && (details.locationLatitude === '' || details.locationLongitude === '')) {
@@ -418,7 +518,9 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
     question.id ?? null, question.prompt, question.type, question.options || [], (question.correctOptions || []).map(String),
     question.timeSeconds === '' || question.timeSeconds === undefined ? null : question.timeSeconds,
     // A picture added, changed or taken off is a change to the question.
-    question.image?.id ?? null
+    question.image?.id ?? null,
+    // So is a file-upload question's rules.
+    question.upload ?? null
   ]));
   const questionsChanged = () => questionKey(timedQuestions) !== questionKey(started ? editing.questions : editing.questions.map((question) => ({ ...question, timeSeconds: null })));
 
@@ -430,10 +532,16 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
     ...(untimed ? { typeSeconds: { ...NO_TYPE_SECONDS } } : {}),
     // No going back with a timer on each question (QuestionFlowFields keeps what
     // Previous was set to for when the timer goes off) - unless a running test has it.
-    strictPrevious: details.strictTiming === true && details.strictPrevious === true && (!details.questionTimers || started),
-    questionMix: mix,
-    questions: timedQuestions.map(({ onPapers, ...question }) => ({
+    strictPrevious: !sectioned && details.strictTiming === true && details.strictPrevious === true && (!details.questionTimers || started),
+    // Sections take the place of per-question timers (lib/sections.js).
+    ...(sectioned ? { strictTiming: false } : {}),
+    sections: sectioned ? sectionsPayload(details.sections, details.sectionsInOrder === true) : [],
+    sectionsInOrder: sectioned && details.sectionsInOrder === true,
+    sectionFlow: sectioned && details.sectionsInOrder === true && details.sectionFlow === 'forward' ? 'forward' : 'free',
+    questionMix: paperMix,
+    questions: timedQuestions.map(({ onPapers, key: _rowKey, ...question }) => ({
       ...question,
+      sectionId: sectioned ? question.sectionId ?? null : null,
       correctOptions: question.correctOptions.map(String),
       timeSeconds: question.timeSeconds === '' || question.timeSeconds === undefined || (untimed && Number(question.timeSeconds) > 0) ? null : question.timeSeconds,
       marks: question.marks === '' || question.marks === undefined || question.marks === null ? null : Number(question.marks)
@@ -461,15 +569,18 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
 
   // A required field in a closed part cannot show its message: open that part
   // (and the question it is in), then let the browser point at it.
-  const revealInvalid = (field) => {
+  // `adding`: said when a question or section was about to be added over an unfinished question.
+  const revealInvalid = (field, adding = false) => {
     const panel = field.closest?.('[data-panel]')?.dataset.panel;
     const row = field.closest?.('[data-question-index]');
+    const number = row ? Number(row.dataset.questionIndex) + 1 : null;
     const hidden = (panel && panel !== openPanel) || (row && Number(row.dataset.questionIndex) !== openQuestion);
-    if (!hidden) { field.reportValidity?.(); return; }
+    if (adding && number) showToast(`Question ${number} is not finished yet. Finish it before adding another.`);
+    if (!hidden) { field.focus?.(); field.reportValidity?.(); return; }
     pendingInvalid.current = field;
     if (panel) showPart(panel);
     if (row) setOpenQuestion(Number(row.dataset.questionIndex));
-    showToast(row ? `Question ${Number(row.dataset.questionIndex) + 1} is not finished. It is open now.` : 'Something is not finished yet. It is open now.');
+    if (!adding) showToast(row ? `Question ${number} is not finished. It is open now.` : 'Something is not finished yet. It is open now.');
   };
 
   // The JSON template: saved as a file, or copied as text - to paste wherever
@@ -499,11 +610,15 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
   const unwritten = questions.filter((question) => !question.prompt?.trim()).length;
   const scheduleIssue = started ? null : scheduleProblem(details);
   const summaries = {
-    questions: [plural(questions.length, 'question'), unwritten && `${unwritten} not written yet`].filter(Boolean).join(' · '),
+    questions: [
+      plural(questions.length, 'question'), sectionsSummary(details.sections || [], details.sectionsInOrder === true), unwritten && `${unwritten} not written yet`
+    ].filter(Boolean).join(' · '),
     schedule: started ? runningLine(editing.test) : scheduleIssue || scheduleSummary(details),
     settings: [
-      `${mixTotal(mix)} per student`,
+      `${mixTotal(paperMix)} per student`,
       oneAtATime ? 'one at a time' : 'all on one page',
+      sectioned && details.sectionsInOrder === true && 'one section at a time',
+      sectioned && details.sectionsInOrder === true && details.sectionFlow === 'forward' && 'forward only',
       timed && 'timed',
       details.shuffleQuestions && 'shuffled'
     ].filter(Boolean).join(' · '),
@@ -605,10 +720,16 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
               <CreatorGlance summaries={summaries} onOpen={toggle}/>
             </CreatorPanel>
 
-            <CreatorPanel id="questions" open={openPanel === 'questions'}
-              info="Tap a question to write or change it. Write as many as you like: Question settings decides how many each student gets.">
+            <CreatorPanel id="questions" open={openPanel === 'questions'} info={<>
+              Tap a question to write or change it. Write as many as you like: Question settings decides how many each student gets.
+              Add section splits the questions into sections, such as Part A and Part B: tap a section&apos;s name for how many of its questions
+              each student gets, &quot;answer any&quot;, how students move inside it and its time.
+            </>}>
               <QuestionTable questions={questions} active={openPanel === 'questions'} openIndex={openQuestion} onOpen={setOpenQuestion} onChange={updateQuestion} onRemove={removeQuestion}
-                onAdd={addQuestion} typeMarks={details.typeMarks}/>
+                onAdd={(sectionId) => addQuestion(sectionId ?? null)} typeMarks={details.typeMarks} sections={details.sections || []}
+                inOrder={details.sectionsInOrder === true} sectionFlow={details.sectionFlow} sectionsLocked={started} testStart={details.startMode === 'scheduled' ? details.opensAt : null}
+                onSections={changeSections} onUnfinished={(field) => revealInvalid(field, true)} onOpenSettings={() => showPart('settings')}
+                timeProblems={timeProblems}/>
             </CreatorPanel>
 
             <CreatorPanel id="schedule" open={openPanel === 'schedule'}>
@@ -623,11 +744,16 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
             <CreatorPanel id="settings" open={openPanel === 'settings'}>
               <div className="form-grid">
                 <CreatorSection title="Questions each student gets" info={<>
-                  Each student gets {mixTotal(mix)} of the {plural(questions.length, 'question')} in the bank: set how many of each type below.
+                  Each student gets {mixTotal(paperMix)} of the {plural(questions.length, 'question')} in the bank{sectioned ? ', as each section sets' : ': set how many of each type below'}.
                   Take fewer than the bank holds and students get different papers.{started && ' A change reaches only papers started from now.'}
                 </>}/>
                 <div className="form-wide">
-                  <QuestionMixPicker pool={pool} mix={mix} onChange={setMix} idPrefix="create-mix"/>
+                  {sectioned ? (
+                    <p className="help creator-sections-note">
+                      {mixTotal(paperMix)} per student, set for each section under{' '}
+                      <button type="button" className="link-button" onClick={() => showPart('questions')}>Questions</button>.
+                    </p>
+                  ) : <QuestionMixPicker pool={pool} mix={mix} onChange={setMix} idPrefix="create-mix"/>}
                 </div>
                 {!started && (
                   <div className="form-wide switch-list">
@@ -635,7 +761,7 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
                       title="Shuffle question order" description="Each student gets the questions in a different order."/>
                   </div>
                 )}
-                {!started && <QuestionDrawField value={details.questionDraw} onChange={(value) => detail('questionDraw', value)} pool={pool} mix={mix} idPrefix="create"/>}
+                {!started && <QuestionDrawField value={details.questionDraw} onChange={(value) => detail('questionDraw', value)} pool={pool} mix={paperMix} idPrefix="create"/>}
 
                 <CreatorSection title="Marks" info={<>
                   What a right answer earns, for each type of question. A choice question earns all of its marks or none; a short
@@ -648,7 +774,10 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
                 </div>
 
                 <CreatorSection title="Moving through the paper" info={<OptionNotes options={LAYOUT_OPTIONS} value={oneAtATime ? 'one' : 'all'}/>}/>
-                <QuestionFlowFields values={details} onChange={changeDetails} idPrefix="create" estimatedSeconds={timedSeconds} timers={timers} started={started}/>
+                <QuestionFlowFields values={details} onChange={changeDetails} idPrefix="create" estimatedSeconds={timedSeconds} timers={timers} started={started}
+                  sectioned={sectioned}/>
+                {/* Only with sections: how students go through them, and inside them. Each section's time is set under Questions. */}
+                {sectioned && <SectionFlowFields values={details} onChange={changeDetails} started={started}/>}
               </div>
             </CreatorPanel>
 
@@ -698,6 +827,14 @@ export function CreatorScreen({ onCreated, showToast, editCode = null, go }) {
         />
       )}
       {pastingJson && <PasteJsonModal onImport={applyImport} onClose={() => setPastingJson(false)}/>}
+      {emptyToDrop && (
+        <ConfirmDialog title={emptyToDrop.length === 1 ? `${emptyToDrop[0]} has no questions` : `${emptyToDrop.length} sections have no questions`}
+          confirmLabel={editing ? 'Delete and save' : 'Delete and create'} cancelLabel="Go back" icon={Trash2}
+          onConfirm={dropEmptyAndGo} onCancel={() => { setEmptyToDrop(null); showPart('questions'); }}>
+          Delete {emptyToDrop.length === 1 ? 'it' : `them (${emptyToDrop.join(', ')})`} and {editing ? 'save' : 'create'} the quiz, or go back and add questions
+          to {emptyToDrop.length === 1 ? 'it' : 'them'}.
+        </ConfirmDialog>
+      )}
       {confirmingClear && (
         <ConfirmDialog title="Are you sure?" confirmLabel="Clear" icon={Eraser} tone="danger"
           onConfirm={clearDraft} onCancel={() => setConfirmingClear(false)}>
